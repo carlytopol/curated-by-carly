@@ -1,5 +1,6 @@
 import { wardrobeItemLabel } from "@/lib/wardrobe/item-label";
 import { classifyWardrobeTraits } from "./item-taxonomy";
+import { BARE_ARM_TOP, coldAtLeast, isColdSeasonOnly, KNITWEAR, isTaggedForColdSeason, isWarmSeasonOnly, OPEN_FOOTWEAR, SUMMER_CONSTRUCTION, TRAVEL_DAY, withoutPlaceNames } from "./climate";
 import type {
   CompleteOutfit, ContextEvidence, EngineWardrobeItem,
   HardRuleResult, ItemEligibilityAudit,
@@ -33,16 +34,17 @@ function effectiveHeat(context: ContextEvidence) {
 }
 
 export function buildEventPolicy(context: ContextEvidence): EventPolicy {
-  const value = [
+  const value = withoutPlaceNames([
     context.agendaItem.title, context.venue.value, context.userNotes.value,
     context.statedDressCode.value, context.intention.value,
-  ].filter(Boolean).join(" ").toLowerCase();
+  ].filter(Boolean).join(" "));
   const stadium = /\b(stadium|ballpark|baseball|truist park)\b/.test(value);
   const outdoorConcert = /\b(outdoor|outside|festival|amphitheat(?:er|re))\b/.test(value) && /\b(concert|music|festival)\b/.test(value);
   const formalDinner = /\b(formal dinner|fine dining|black.?tie dinner)\b/.test(value);
   const businessMeeting = /\b(client|business|board|office|work)\b/.test(value) && /\b(meeting|presentation|conference)\b/.test(value);
   const wedding = /\b(wedding|ceremony|reception)\b/.test(value);
-  const walkingTravel = /\b(travel|airport|sightseeing|walking tour)\b/.test(value) && context.walking.value === "high";
+  const walkingTravel = TRAVEL_DAY.test(value) || context.constraintMatrix.travelDay === true ||
+    (/\b(travel|sightseeing|walking tour)\b/.test(value) && context.walking.value === "high");
   const schoolCommunity = /\b(volunteer(?:ing)?|school|classroom|campus|open house|community service|touring (?:prospective|potential) parents?)\b/.test(value);
   const archetype: EventArchetype = stadium && /\b(concert|show|music)\b/.test(value)
     ? "outdoor-stadium-concert"
@@ -82,6 +84,10 @@ export function buildEventPolicy(context: ContextEvidence): EventPolicy {
       "practical-school-day-mobility",
       "comfortable-walking-shoes",
     );
+  }
+  if (archetype === "walking-heavy-travel") {
+    hardConstraints.push("require-travel-walkable-footwear", "reject-travel-occasionwear");
+    strongPreferences.push("comfortable-polished-travel-layers");
   }
   if (
     ["school-community-day", "business-meeting", "formal-dinner"].includes(archetype) &&
@@ -265,6 +271,93 @@ export function auditItemEligibility(
       "Cocktail, evening, and overt occasionwear are not eligible for a school or community daytime commitment.",
     );
   }
+  // Cold. Graded from the felt reading; "unknown" warmth is not a pass on a
+  // cold day for the pieces that leave skin exposed.
+  const coldSeverity = context.constraintMatrix.coldSeverity ?? "none";
+  const hotSeverity = context.constraintMatrix.heatSeverity;
+  const wearable = ["top", "bottom", "one-piece", "shoes", "layer"].includes(traits.role);
+  if (coldAtLeast(coldSeverity, "cool")) {
+    reject(
+      "cold-warm-season-only",
+      wearable && isWarmSeasonOnly(item),
+      "You tagged this piece for spring or summer only; it is not offered on a cold day.",
+    );
+    reject(
+      "cold-bare-legs",
+      (traits.role === "bottom" && (traits.warmth === 1 || /\bshorts\b/.test(traits.text))) || traits.leisureCasual && /\b(swim|bikini|bathing suit)\b/.test(traits.text),
+      "Shorts and swim pieces are not offered on a cool or cold day.",
+    );
+  }
+  if (coldAtLeast(coldSeverity, "cold")) {
+    reject(
+      "cold-open-footwear",
+      traits.role === "shoes" && OPEN_FOOTWEAR.test(traits.text),
+      "Sandals, slides, mules and open-toe shoes are not offered on a cold day.",
+    );
+    reject(
+      "cold-summer-construction",
+      wearable && traits.role !== "layer" && !isTaggedForColdSeason(item) && (
+        SUMMER_CONSTRUCTION.test(traits.text) ||
+        (["top", "one-piece"].includes(traits.role) && (traits.warmth === 1 || /\b(sleeveless|strapless|spaghetti straps?|halter|camisoles?|tanks?)\b/.test(traits.text)))
+      ),
+      "Summer construction (linen, eyelet, sleeveless, sundress) is not offered on a cold day.",
+    );
+    reject(
+      "cold-bare-arms",
+      ["top", "one-piece"].includes(traits.role) && BARE_ARM_TOP.test(traits.text) && !traits.longSleeve &&
+        !/\b(three.?quarter|3\/4)\b/.test(traits.text) && !KNITWEAR.test(traits.text) &&
+        !(traits.warmth != null && traits.warmth >= 4),
+      "Short-sleeve and sleeveless tops are not offered on a cold day; knitwear is the exception.",
+    );
+    reject(
+      "cold-unverified-dress-or-skirt",
+      !isTaggedForColdSeason(item) &&
+        (traits.role === "one-piece" || (traits.role === "bottom" && /\b(skirts?|skorts?)\b/.test(traits.text))) &&
+        (traits.warmth == null || traits.warmth <= 2),
+      "On a cold day a dress or skirt needs evidence of warmth (an autumn/winter tag, knit, wool or similar).",
+    );
+    reject(
+      "cold-bag-summer-material",
+      traits.role === "bag" && /\b(raffia|straw|wicker|beach)\b/.test(traits.text),
+      "Straw and raffia bags read as summer and are not offered on a cold day.",
+    );
+  }
+  if (hotSeverity === "hot" || hotSeverity === "extreme") {
+    reject(
+      "heat-cold-season-only",
+      wearable && traits.role !== "layer" && isColdSeasonOnly(item),
+      "You tagged this piece for autumn or winter only; it is not offered on a hot day.",
+    );
+  }
+  if (policy.archetype === "walking-heavy-travel") {
+    reject(
+      "travel-heeled-footwear",
+      traits.role === "shoes" && (traits.heel || traits.stiletto || traits.pump || traits.formalFootwear ||
+        /\b(heels?|heeled|stilettos?|platforms?|wedges?)\b/.test(traits.text)),
+      "Heels are not offered for a travel day: terminals, security lines and luggage call for flat, supportive shoes.",
+    );
+    reject(
+      "travel-unwalkable-footwear",
+      traits.role === "shoes" && (
+        (traits.walkability != null && traits.walkability < 4) ||
+        traits.casualSlides || /\b(flip.?flops?|slides?)\b/.test(traits.text)
+      ),
+      "Travel-day footwear must be secure and comfortable for long walks.",
+    );
+    reject(
+      "travel-occasionwear",
+      foundationRole && (
+        traits.formalEveningwear || traits.formalBlouse || (traits.formality ?? 0) >= 4 ||
+        /\b(cocktail|evening|gala|black[- ]tie|sequined?|beaded|bodycon|corset)\b/.test(traits.text)
+      ),
+      "Evening, cocktail and delicate occasion pieces are not offered for a travel day.",
+    );
+    reject(
+      "travel-occasion-bag",
+      traits.role === "bag" && /\b(clutch|minaudi[eè]re|evening bag)\b/.test(traits.text),
+      "An evening clutch does not hold what a travel day needs.",
+    );
+  }
   reject(
     "unpaved-ground-footwear",
     context.unpavedGround.value === true && traits.role === "shoes" && (traits.walkability ?? 3) <= 1,
@@ -299,13 +392,14 @@ export function auditItemEligibility(
     hardCodes.has("user-requires-heels") && traits.role === "shoes" && !traits.heel,
     "The customer explicitly requested heels; flat footwear is not eligible.",
   );
-  const weatherSuitability = reasons.some((reason) => reason.startsWith("extreme-heat"))
+  const weatherSuitability = reasons.some((reason) => reason.startsWith("extreme-heat") || reason.startsWith("cold-") || reason.startsWith("heat-"))
     ? "ineligible" : traits.warmth == null ? "unknown" : "eligible";
   const venueSuitability = reasons.some((reason) => reason.startsWith("stadium") || reason.startsWith("school-") || reason === "no-bag")
     ? "ineligible" : stadium ? "eligible" : "unknown";
   const walkingStandingSuitability = traits.role !== "shoes"
     ? "unknown"
-    : reasons.includes("stadium-walking-standing") || reasons.includes("school-walking-footwear") ? "ineligible"
+    : reasons.includes("stadium-walking-standing") || reasons.includes("school-walking-footwear") ||
+      reasons.includes("travel-heeled-footwear") || reasons.includes("travel-unwalkable-footwear") ? "ineligible"
       : traits.walkability == null ? "unknown" : "eligible";
   return {
     itemId: item.id,

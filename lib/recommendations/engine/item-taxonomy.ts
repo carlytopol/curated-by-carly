@@ -107,7 +107,9 @@ function structuredPockets(item: EngineWardrobeItem, value: string) {
 }
 
 export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits {
-  const value = authoritativeItemText(item);
+  // "Lace-up" is a closure, not lace fabric: it must not read as an occasion
+  // material or a statement pattern on combat boots and sneakers.
+  const value = authoritativeItemText(item).replace(/\blace[- ]?up\b/g, "lace_up");
   const role = classifyWardrobeRole(item);
   const occasionLaceFoundation = ["bottom", "one-piece"].includes(role) &&
     /\b(lace.?trim|lace[- ]panel|asymmetrical[^.]{0,32}lace|lace[^.]{0,32}asymmetrical)\b/.test(value);
@@ -153,12 +155,17 @@ export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits
   const formalFootwear = pump || stiletto || /\b(delicate pumps?|formal heels?|evening shoes?|dress shoes?|metallic strappy|t-strap pumps?)\b/.test(value);
   let walkability: number | null = null;
   if (/\b(sneakers?|trainers?|walking|flats?|loafers?|supportive)\b/.test(value)) walkability = 5;
+  // Flat boots (combat, lace-up, shearling, ankle) are made for walking; a
+  // heeled boot is judged by its heel below.
+  else if (boots && !heel) walkability = 4;
   else if (/\b(sandals?|slides?|low heels?)\b/.test(value)) walkability = 3;
   else if (stiletto || pump || /\b(platforms?|wedges?|delicate|dress shoes?)\b/.test(value)) walkability = 1;
   let polish: number | null = null;
   if (formalFootwear) polish = 5;
   else if (/\b(leather sneakers?|loafers?|ballet flats?|leather sandals?|polished|tailored)\b/.test(value)) polish = 4;
   else if (/\b(sneakers?|flat sandals?|supportive sandals?)\b/.test(value)) polish = 3;
+  else if (boots && /\b(leather|suede|shearling)\b/.test(value)) polish = 4;
+  else if (boots) polish = 3;
   else if (/\b(logo slides?|rubber slides?|athletic slides?|pool slides?|flip.?flops?)\b/.test(value)) polish = 1;
   else if (/\bslides?\b/.test(value)) polish = 2;
 

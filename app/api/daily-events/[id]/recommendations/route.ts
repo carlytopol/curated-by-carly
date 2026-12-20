@@ -159,6 +159,7 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
       weather,
       venueRules,
       timeZone,
+      eventDate: typeof event.event_date === "string" ? event.event_date.slice(0, 10) : null,
     });
     const governed = generateGovernedRecommendations({
       wardrobe: governedWardrobe,

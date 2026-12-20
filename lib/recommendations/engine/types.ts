@@ -45,6 +45,11 @@ export type ContextConstraint = {
 
 export type ContextConstraintMatrix = {
   heatSeverity: "none" | "warm" | "hot" | "extreme";
+  /** Absent on contexts built before cold reasoning existed; read as "none". */
+  coldSeverity?: "none" | "cool" | "cold" | "freezing";
+  coldSource?: "weather" | "stated" | "season-assumption" | null;
+  /** Air or rail travel day: terminals, security, luggage, long seated stretches. */
+  travelDay?: boolean;
   requestedPolish: "relaxed" | "polished-casual" | "polished" | "formal" | null;
   hard: ContextConstraint[];
   strongSoft: ContextConstraint[];
