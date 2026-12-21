@@ -21,6 +21,31 @@ type Photo = { url: string | null; alt: string };
 const photoCache = new Map<string, { photo: Photo; until: number }>();
 const CACHE_MS = 45 * 60 * 1000; // signed links last an hour
 
+const inflight = new Map<string, Promise<void>>();
+
+/** Fetches (once) the cover photographs for these pieces into the cache. */
+function loadCoverPhotos(ids: string[]) {
+  const now = Date.now();
+  const missing = [...new Set(ids)].filter((id) => !((photoCache.get(id)?.until ?? 0) > now) && !inflight.has(id));
+  if (missing.length) {
+    const request = fetch(`/api/wardrobe-photos?ids=${encodeURIComponent(missing.join(","))}`, { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : { photos: {} })
+      .then((body: { photos?: Record<string, Photo> }) => {
+        const until = Date.now() + CACHE_MS;
+        for (const id of missing) photoCache.set(id, { photo: body.photos?.[id] ?? { url: null, alt: "" }, until });
+      })
+      .catch(() => undefined)
+      .finally(() => { for (const id of missing) inflight.delete(id); });
+    for (const id of missing) inflight.set(id, request);
+  }
+  return Promise.all([...new Set(ids)].map((id) => inflight.get(id))).then(() => undefined);
+}
+
+/** Warm the photographs of every look in a set, so moving between looks is instant. */
+export function prefetchCoverPhotos(ids: string[]) {
+  if (ids.length) void loadCoverPhotos(ids.slice(0, 24));
+}
+
 function useCoverPhotos(ids: string[]) {
   const key = ids.join(",");
   const [photos, setPhotos] = useState<Record<string, Photo>>(() => {
@@ -34,27 +59,13 @@ function useCoverPhotos(ids: string[]) {
 
   useEffect(() => {
     const wanted = key ? key.split(",") : [];
-    const now = Date.now();
-    const missing = wanted.filter((id) => !((photoCache.get(id)?.until ?? 0) > now));
     let active = true;
-    if (!missing.length) {
-      const timer = window.setTimeout(() => {
-        if (!active) return;
-        setPhotos(Object.fromEntries(wanted.flatMap((id) => photoCache.has(id) ? [[id, photoCache.get(id)!.photo]] : [])));
-        setSettled(true);
-      }, 0);
-      return () => { active = false; window.clearTimeout(timer); };
-    }
-    fetch(`/api/wardrobe-photos?ids=${encodeURIComponent(missing.join(","))}`, { cache: "no-store" })
-      .then((response) => response.ok ? response.json() : { photos: {} })
-      .then((body: { photos?: Record<string, Photo> }) => {
-        const until = Date.now() + CACHE_MS;
-        for (const id of missing) photoCache.set(id, { photo: body.photos?.[id] ?? { url: null, alt: "" }, until });
-        if (!active) return;
-        setPhotos(Object.fromEntries(wanted.flatMap((id) => photoCache.has(id) ? [[id, photoCache.get(id)!.photo]] : [])));
-      })
-      .catch(() => undefined)
-      .finally(() => { if (active) setSettled(true); });
+    const fromCache = () => Object.fromEntries(wanted.flatMap((id) => photoCache.has(id) ? [[id, photoCache.get(id)!.photo]] : []));
+    loadCoverPhotos(wanted).then(() => {
+      if (!active) return;
+      setPhotos(fromCache());
+      setSettled(true);
+    });
     return () => { active = false; };
   }, [key]);
 

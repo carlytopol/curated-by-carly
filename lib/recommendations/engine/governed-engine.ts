@@ -526,8 +526,11 @@ export function generateGovernedRecommendations(input: {
     const neutral = NEUTRAL_LAYER.test(`${item.color ?? ""} ${value.text}`.toLowerCase());
     return (value.pattern === "statement" ? 2 : 0) + (neutral ? 0 : 1);
   };
+  // A cardigan layers over a top on a cool day; on a cold day it is not a coat.
+  const isCardigan = (item: EngineWardrobeItem) => /\bcardigans?\b/.test(traits(item).text);
   const allLayers = coldAtLeast(coldSeverity, "cool")
-    ? byRole("layer").filter((item) => (traits(item).formality ?? 0) <= ceiling)
+    ? byRole("layer").filter((item) =>
+      (traits(item).formality ?? 0) <= ceiling && !(coldAtLeast(coldSeverity, "cold") && isCardigan(item)))
     : [];
   const warmLayers = allLayers.filter((item) => (traits(item).warmth ?? 0) >= 4);
   const pool = coldAtLeast(coldSeverity, "cold") && warmLayers.length ? warmLayers : allLayers;
@@ -574,8 +577,10 @@ export function generateGovernedRecommendations(input: {
       input.context,
       pairs,
     ).slice(0, MAX_COMPATIBLE_SHOES_PER_FOUNDATION);
+    // Never a cardigan over a cardigan (a twinset already carries its own).
+    const foundationHasCardigan = foundationItems.some(isCardigan);
     const layers = layerCandidates.length
-      ? compatibleSupports(layerCandidates, foundationItems, input.context, pairs).slice(0, 3)
+      ? compatibleSupports(layerCandidates.filter((item) => !(foundationHasCardigan && isCardigan(item))), foundationItems, input.context, pairs).slice(0, 3)
       : [];
     if (!shoes.length) {
       // Preserve observable evidence for candidates rejected before a complete

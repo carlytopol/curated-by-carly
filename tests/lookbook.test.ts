@@ -59,3 +59,13 @@ test("an open slot is filled with the next look that shares no main garment", ()
   assert.deepEqual(completeOptionSet([a, b, c], [a, b, c, look("t4", "b4")], 3), []);
   assert.deepEqual(completeOptionSet([a], [a, sharesTop], 3), []);
 });
+
+import { classifyWardrobeRole } from "@/lib/recommendations/engine/item-taxonomy";
+
+test("a cardigan is a layer over a top, unless it is a set with its own shell", () => {
+  const piece = (item_name: string, subcategory = "Cardigans") => ({ id: item_name, item_name, category: "Sweaters / Knitwear", subcategory } as never);
+  assert.equal(classifyWardrobeRole(piece("Black button-front cardigan")), "layer");
+  assert.equal(classifyWardrobeRole(piece("Cropped embellished cable-knit cardigan with black bow")), "layer");
+  assert.equal(classifyWardrobeRole(piece("Navy cardigan sweater with matching knit shell")), "top");
+  assert.equal(classifyWardrobeRole(piece("Cable-knit crewneck pullover sweater", "Pullovers")), "top");
+});

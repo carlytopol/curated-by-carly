@@ -67,7 +67,19 @@ function compute_authoritativeItemText(item: EngineWardrobeItem) {
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
+/**
+ * A cardigan is worn over a top, so it is a layer — never the only top in a
+ * look. Sets that include their own shell (twinsets) are the exception.
+ */
+function cardiganRole(item: EngineWardrobeItem): NormalizedWardrobeRole | null {
+  const value = [item.category, item.subcategory, item.subcategory_2, item.item_name].filter(Boolean).join(" ").toLowerCase();
+  if (!/\bcardigans?\b/.test(value)) return null;
+  return /\b(shell|twin ?set|sweater set|cardigan set|matching)\b/.test(value) ? "top" : "layer";
+}
+
 function compute_classifyWardrobeRole(item: EngineWardrobeItem): NormalizedWardrobeRole {
+  const cardigan = cardiganRole(item);
+  if (cardigan) return cardigan;
   const evidenceRole = item.garmentEvidence?.fields.role;
   if (
     evidenceRole?.state === "known" &&

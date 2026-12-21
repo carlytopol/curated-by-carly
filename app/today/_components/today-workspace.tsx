@@ -7,7 +7,7 @@ import { GoogleCalendarPanel } from "./google-calendar-panel";
 import { AppleCalendarPanel } from "./apple-calendar-panel";
 import { RecommendationFollowUp } from "./recommendation-follow-up";
 import { NotThisPiece } from "./not-this-piece";
-import { LookComposition, stylingFromRationale } from "@/components/lookbook/look-composition";
+import { LookComposition, prefetchCoverPhotos, stylingFromRationale } from "@/components/lookbook/look-composition";
 import { AgendaBrief } from "./agenda-brief";
 import { suggestedAvailabilityAfterWear, type WearAvailabilityChoice } from "@/lib/recommendations/wear-review";
 import {
@@ -134,6 +134,12 @@ export function TodayWorkspace({ embedded = false }: { embedded?: boolean }) {
     Record<string, { type: "success" | "error"; message: string }>
   >({});
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  // Every look's photographs load together, so moving between looks is instant.
+  useEffect(() => {
+    prefetchCoverPhotos(events.flatMap((event) =>
+      (event.recommendationOptions ?? []).flatMap((option) => option.wardrobeItems.map((item) => item.id))));
+  }, [events]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
