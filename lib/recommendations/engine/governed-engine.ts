@@ -488,19 +488,25 @@ export function generateGovernedRecommendations(input: {
   // excellent direction farther into a broad wardrobe. Hard validation still
   // decides eligibility; these bounds only keep the interactive request finite.
   const MAX_ONE_PIECES = 24;
-  const MAX_TOPS = 12;
-  const MAX_BOTTOMS = 12;
+  // A Stylist Review needs a wider, genuinely varied pool to choose from.
+  const widePool = (input.candidatePoolSize ?? 0) > 0;
+  const MAX_TOPS = widePool ? 18 : 12;
+  const MAX_BOTTOMS = widePool ? 18 : 12;
   const MAX_SHOES = 32;
   const MAX_COMPATIBLE_SHOES_PER_FOUNDATION = 8;
   // Role pools are immutable within a request. Resolve and sort them once;
   // rebuilding them inside the candidate loops made broad wardrobes slow
   // enough to exceed the client response budget.
   const onePieceCandidates = byRole("one-piece");
-  const topCandidates = byRole("top");
-  const bottomCandidates = byRole("bottom");
-  // On a cold day warm, closed footwear must reach the bounded search first;
-  // ordered by formality alone, unrated boots fell past the cap.
+  // On a cold day warm pieces must reach the bounded search first; ordered by
+  // formality alone, short sleeves, cropped hems and unrated boots crowded
+  // out sweaters and boots. The sort is stable, so ties keep posture order.
   const coldShoeOrder = coldAtLeast(input.context.constraintMatrix.coldSeverity, "cold");
+  const warmFirst = (items: EngineWardrobeItem[]) => coldShoeOrder
+    ? [...items].sort((left, right) => (traits(right).warmth ?? 2) - (traits(left).warmth ?? 2))
+    : items;
+  const topCandidates = warmFirst(byRole("top"));
+  const bottomCandidates = warmFirst(byRole("bottom"));
   const shoeCandidates = (coldShoeOrder
     ? [...byRole("shoes")].sort((left, right) => (traits(right).warmth ?? 2) - (traits(left).warmth ?? 2))
     : byRole("shoes")).slice(0, MAX_SHOES);
@@ -669,7 +675,16 @@ export function generateGovernedRecommendations(input: {
   const poolSize = input.candidatePoolSize ?? 0;
   if (poolSize > 0) {
     const appearances = new Map<string, number>();
+    const seenLooks = new Set<string>();
     for (const candidate of candidates) {
+      // The same garments and shoes with only a different bag is not a new look.
+      const { foundation, shoes } = candidate.composition;
+      const lookKey = [
+        ...(foundation.kind === "dress-or-jumpsuit" ? [foundation.onePiece.id] : [foundation.top.id, foundation.bottom.id]),
+        shoes.id,
+      ].join("+");
+      if (seenLooks.has(lookKey)) continue;
+      seenLooks.add(lookKey);
       const pieces = candidate.itemIds.filter((itemId) => {
         const item = eligible.find((entry) => entry.id === itemId);
         return item && ["top", "bottom", "one-piece", "shoes"].includes(classifyWardrobeRole(item));

@@ -54,7 +54,7 @@ function metadataText(item: EngineWardrobeItem) {
     .join(" ").toLowerCase();
 }
 
-export function authoritativeItemText(item: EngineWardrobeItem) {
+function compute_authoritativeItemText(item: EngineWardrobeItem) {
   const evidenceValues = item.garmentEvidence
     ? Object.values(item.garmentEvidence.fields)
       .filter((entry) => entry?.state === "known" && entry.numericConfidence >= 0.7)
@@ -67,7 +67,7 @@ export function authoritativeItemText(item: EngineWardrobeItem) {
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
-export function classifyWardrobeRole(item: EngineWardrobeItem): NormalizedWardrobeRole {
+function compute_classifyWardrobeRole(item: EngineWardrobeItem): NormalizedWardrobeRole {
   const evidenceRole = item.garmentEvidence?.fields.role;
   if (
     evidenceRole?.state === "known" &&
@@ -106,7 +106,7 @@ function structuredPockets(item: EngineWardrobeItem, value: string) {
   return /\b(pockets?|patch-pocket|cargo|utility)\b/.test(value) ? true : null;
 }
 
-export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits {
+function compute_classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits {
   // "Lace-up" is a closure, not lace fabric: it must not read as an occasion
   // material or a statement pattern on combat boots and sneakers.
   const value = authoritativeItemText(item).replace(/\blace[- ]?up\b/g, "lace_up");
@@ -198,4 +198,36 @@ export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits
     casualSlides, leisureCasual,
     formalEveningwear, formalBlouse,
   };
+}
+
+// Classification is pure for a given item object and runs thousands of times
+// per request; remember each result for the life of the item object.
+const authoritativeItemTextCache = new WeakMap<EngineWardrobeItem, string>();
+export function authoritativeItemText(item: EngineWardrobeItem): string {
+  let cached = authoritativeItemTextCache.get(item);
+  if (cached === undefined) {
+    cached = compute_authoritativeItemText(item);
+    authoritativeItemTextCache.set(item, cached);
+  }
+  return cached;
+}
+
+const classifyWardrobeRoleCache = new WeakMap<EngineWardrobeItem, NormalizedWardrobeRole>();
+export function classifyWardrobeRole(item: EngineWardrobeItem): NormalizedWardrobeRole {
+  let cached = classifyWardrobeRoleCache.get(item);
+  if (cached === undefined) {
+    cached = compute_classifyWardrobeRole(item);
+    classifyWardrobeRoleCache.set(item, cached);
+  }
+  return cached;
+}
+
+const classifyWardrobeTraitsCache = new WeakMap<EngineWardrobeItem, WardrobeTraits>();
+export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits {
+  let cached = classifyWardrobeTraitsCache.get(item);
+  if (cached === undefined) {
+    cached = compute_classifyWardrobeTraits(item);
+    classifyWardrobeTraitsCache.set(item, cached);
+  }
+  return cached;
 }

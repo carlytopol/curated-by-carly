@@ -245,3 +245,17 @@ test("a broken or empty stylist answer keeps the rule-ranked edit", async () => 
   const decision = await reviewWithStylist({ pool, context: day, profile: {}, closetDigest: "", optionCount: 3, call: async () => JSON.stringify({ dayReading: "", picks: [] }) });
   assert.equal(decision, null);
 });
+
+test("cold travel days leave out restrictive skirts, mini lengths and short sleeves", () => {
+  const coldTravel = context({ title: "Flight to Atlanta", temperature: 38, high: 50, startTime: "2026-12-21T09:00:00-05:00" });
+  const coldLunch = context({ title: "Lunch", temperature: 40, high: 45 });
+  const coolLunch = context({ title: "Lunch", temperature: 58, high: 62 });
+  const pencil = item("Skirts", "Black wool pencil skirt", { season: "Winter" });
+  const mini = item("Skirts", "Plaid tweed A-line mini skirt", { season: "Winter" });
+  const knit = item("Sweaters", "Short-sleeve crewneck cashmere pullover", { season: "Autumn" });
+  assert.equal(auditItemEligibility(pencil, coldTravel).eligible, false);
+  assert.equal(auditItemEligibility(pencil, coldLunch).eligible, true);
+  assert.equal(auditItemEligibility(mini, coldLunch).eligible, false);
+  assert.equal(auditItemEligibility(knit, coldLunch).eligible, false);
+  assert.equal(auditItemEligibility(knit, coolLunch).eligible, true);
+});

@@ -63,6 +63,7 @@ function recommendationDate(eventDate: string) {
 
 export async function POST(request: Request, context: RouteContext<"/api/daily-events/[id]/recommendations">) {
   try {
+    const requestStartedAt = Date.now();
     const userId = await requireCurrentUserId();
     enforceRateLimit(userId, "outfit-recommendation", { limit: 20, windowMs: 10 * 60 * 1000 });
     const { id } = await context.params;
@@ -222,6 +223,7 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
       requiredItemIds,
       candidatePoolSize: 24,
     });
+    const engineFinishedAt = Date.now();
     const itemLabels = new Map(
       governedWardrobe.map((item) => [item.id, wardrobeItemLabel(item)]),
     );
@@ -236,6 +238,8 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
         score: option.assessment.score,
       })),
       eligibleItemCount: governed.eligibilityAudit.filter((audit) => audit.eligible).length,
+      poolSize: governed.candidatePool?.length ?? 0,
+      msUntilRulesFinished: engineFinishedAt - requestStartedAt,
       auditedItemCount: governed.eligibilityAudit.length,
     });
     if (!governed.options.length) {

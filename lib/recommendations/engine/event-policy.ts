@@ -305,9 +305,14 @@ export function auditItemEligibility(
     reject(
       "cold-bare-arms",
       ["top", "one-piece"].includes(traits.role) && BARE_ARM_TOP.test(traits.text) && !traits.longSleeve &&
-        !/\b(three.?quarter|3\/4)\b/.test(traits.text) && !KNITWEAR.test(traits.text) &&
-        !(traits.warmth != null && traits.warmth >= 4),
-      "Short-sleeve and sleeveless tops are not offered on a cold day; knitwear is the exception.",
+        !/\b(three.?quarter|3\/4)\b/.test(traits.text) &&
+        (coldAtLeast(coldSeverity, "cold") || (!KNITWEAR.test(traits.text) && !(traits.warmth != null && traits.warmth >= 4))),
+      "Short-sleeve and sleeveless tops are not offered on a cold day; on a merely cool day knitwear is the exception.",
+    );
+    reject(
+      "cold-mini-skirt",
+      ["bottom", "one-piece"].includes(traits.role) && /\bmini\b/.test(traits.text),
+      "A mini length leaves the legs bare on a cold day.",
     );
     reject(
       "cold-unverified-dress-or-skirt",
@@ -351,6 +356,11 @@ export function auditItemEligibility(
         /\b(cocktail|evening|gala|black[- ]tie|sequined?|beaded|bodycon|corset)\b/.test(traits.text)
       ),
       "Evening, cocktail and delicate occasion pieces are not offered for a travel day.",
+    );
+    reject(
+      "travel-restrictive-skirt",
+      ["bottom", "one-piece"].includes(traits.role) && /\b(mini|pencil|bodycon|tight)\b/.test(traits.text),
+      "Mini, pencil and fitted skirts restrict movement through security, stairs and a long seat.",
     );
     reject(
       "travel-occasion-bag",
