@@ -44,3 +44,18 @@ test("the reasoning beneath a look drops the list of pieces already pictured", (
   assert.equal(stylingFromRationale("A considered edit for the day.", pieces), "A considered edit for the day.");
   assert.equal(stylingFromRationale(null, pieces), "");
 });
+
+import { completeOptionSet } from "@/lib/recommendations/engine/stylist-review";
+import type { GovernedOutfit } from "@/lib/recommendations/engine/types";
+
+const look = (top: string, bottom: string) => ({
+  itemIds: [top, bottom],
+  composition: { foundation: { kind: "separates", top: { id: top }, bottom: { id: bottom } } },
+} as unknown as GovernedOutfit);
+
+test("an open slot is filled with the next look that shares no main garment", () => {
+  const a = look("t1", "b1"), b = look("t2", "b2"), sharesTop = look("t1", "b3"), c = look("t3", "b3");
+  assert.deepEqual(completeOptionSet([a, b], [a, sharesTop, b, c], 3), [c]);
+  assert.deepEqual(completeOptionSet([a, b, c], [a, b, c, look("t4", "b4")], 3), []);
+  assert.deepEqual(completeOptionSet([a], [a, sharesTop], 3), []);
+});

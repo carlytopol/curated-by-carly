@@ -23,7 +23,7 @@ import { attachCanonicalGarmentEvidence, type MetadataSuggestionRow } from "@/li
 import { createClient } from "@/lib/supabase/server";
 import { resolveServerRecommendationEngine } from "@/lib/recommendations/v2/account-routing.server";
 import { generateMainAppV2Recommendation } from "@/lib/recommendations/v2/main-app.server";
-import { describeCloset, reviewWithStylist, STYLIST_REVIEW_VERSION, stylistRationale } from "@/lib/recommendations/engine/stylist-review";
+import { completeOptionSet, describeCloset, reviewWithStylist, STYLIST_REVIEW_VERSION, stylistRationale } from "@/lib/recommendations/engine/stylist-review";
 import { callStylistModel } from "@/lib/ai/stylist-review";
 import { dayKindFor, excludedByMemory, isMissingTableError, type WardrobeItemMemory } from "@/lib/recommendations/engine/wardrobe-memory";
 import { classifyWardrobeRole } from "@/lib/recommendations/engine/item-taxonomy";
@@ -387,11 +387,17 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
           chosen: decision?.chosen.length ?? 0, elapsedMs: Date.now() - startedAt,
         });
         if (decision) {
-          options = decision.chosen.map((pick) => ({
+          const wanted = swap ? 1 : 3;
+          const picked = decision.chosen.map((pick) => ({
             summary: pick.title || "A considered edit",
             rationale: stylistRationale(pick.outfit, pick, governed.context),
             wardrobeItemIds: pick.outfit.itemIds,
           }));
+          // Keep a full set: when the stylist leaves a slot open, complete it
+          // with the next rule-ranked look that shares no main garment.
+          picked.push(...completeOptionSet(decision.chosen.map((pick) => pick.outfit), governed.candidatePool!, wanted)
+            .map((outfit) => ({ summary: outfit.summary, rationale: outfit.rationale, wardrobeItemIds: outfit.itemIds })));
+          options = picked;
         }
       } catch (stylistError) {
         console.warn("Stylist Review unavailable; keeping the rule-ranked edit.", {
