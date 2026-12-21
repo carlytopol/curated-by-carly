@@ -353,6 +353,21 @@ model WardrobePairPreference {
   @@map("wardrobe_pair_preferences")
 }
 
+model WardrobeItemPreference {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  clothingItemId String   @map("clothing_item_id") @db.Uuid
+  scope          String
+  occasionKey    String   @default("") @map("occasion_key")
+  occasionLabel  String?  @map("occasion_label")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, clothingItemId, scope, occasionKey])
+  @@index([userId])
+  @@map("wardrobe_item_preferences")
+}
+
 model ShopperConversation {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @map("user_id") @db.Uuid

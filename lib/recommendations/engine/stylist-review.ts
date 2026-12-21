@@ -143,6 +143,8 @@ export function buildStylistRequest(input: {
   profile: StylistClientProfile;
   closetDigest: string;
   optionCount: number;
+  /** Her own request for this choice, e.g. which piece she asked to replace. */
+  request?: string;
 }) {
   const candidates: CandidateDescription[] = input.pool.map((outfit, index) => ({ key: `L${index + 1}`, outfit }));
   const profileLines = [
@@ -161,6 +163,7 @@ export function buildStylistRequest(input: {
     "HER CLOSET",
     input.closetDigest,
     "",
+    ...(input.request ? ["HER REQUEST", input.request, ""] : []),
     `CANDIDATE LOOKS (choose up to ${input.optionCount})`,
     ...candidates.map(({ key, outfit }) => `${key}:\n${itemsOf(outfit).map((item) => `  - ${describeItem(item)}`).join("\n")}`),
   ].join("\n");
@@ -207,6 +210,7 @@ export async function reviewWithStylist(input: {
   profile: StylistClientProfile;
   closetDigest: string;
   optionCount: number;
+  request?: string;
   call: StylistModelCall;
 }) {
   if (input.pool.length < 2) return null;

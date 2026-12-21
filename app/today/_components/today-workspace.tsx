@@ -6,6 +6,7 @@ import type { DailyEvent, OutfitRecommendation } from "@/types/daily-event";
 import { GoogleCalendarPanel } from "./google-calendar-panel";
 import { AppleCalendarPanel } from "./apple-calendar-panel";
 import { RecommendationFollowUp } from "./recommendation-follow-up";
+import { NotThisPiece } from "./not-this-piece";
 import { AgendaBrief } from "./agenda-brief";
 import { suggestedAvailabilityAfterWear, type WearAvailabilityChoice } from "@/lib/recommendations/wear-review";
 import {
@@ -1295,6 +1296,25 @@ export function TodayWorkspace({ embedded = false }: { embedded?: boolean }) {
                               Change something
                             </button>
                           </div>
+                          <NotThisPiece
+                            key={activeRecommendation.id}
+                            eventId={event.id}
+                            recommendation={activeRecommendation}
+                            requestContext={() => ({
+                              weather: isToday ? weather : null,
+                              intention,
+                              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                            })}
+                            onReplaced={(replaced) => setEvents((current) =>
+                              current.map((candidate) => candidate.id === event.id
+                                ? {
+                                    ...candidate,
+                                    recommendationOptions: (candidate.recommendationOptions ?? []).map((option) =>
+                                      option.id === replaced.id ? replaced : option),
+                                    recommendation: candidate.recommendation?.id === replaced.id ? replaced : candidate.recommendation,
+                                  }
+                                : candidate))}
+                          />
                           <RecommendationFollowUp
                             recommendationId={activeRecommendation.id}
                             eventDate={dateKey}

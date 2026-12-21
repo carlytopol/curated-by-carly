@@ -432,6 +432,8 @@ export function generateGovernedRecommendations(input: {
   requiredItemIds?: string[];
   /** How many valid, varied outfits to return for Stylist Review (default 0). */
   candidatePoolSize?: number;
+  /** Pieces present in every candidate (a swap keeps them); exempt from the pool's variety limit. */
+  candidatePoolFixedItemIds?: string[];
 }): GovernedRecommendationResult {
   // Resolve and interpret once per request. The resulting immutable brief is
   // carried through eligibility, whole-outfit cohesion, editorial review, and
@@ -676,6 +678,7 @@ export function generateGovernedRecommendations(input: {
   if (poolSize > 0) {
     const appearances = new Map<string, number>();
     const seenLooks = new Set<string>();
+    const fixed = new Set(input.candidatePoolFixedItemIds ?? []);
     for (const candidate of candidates) {
       // The same garments and shoes with only a different bag is not a new look.
       const { foundation, shoes } = candidate.composition;
@@ -687,7 +690,7 @@ export function generateGovernedRecommendations(input: {
       seenLooks.add(lookKey);
       const pieces = candidate.itemIds.filter((itemId) => {
         const item = eligible.find((entry) => entry.id === itemId);
-        return item && ["top", "bottom", "one-piece", "shoes"].includes(classifyWardrobeRole(item));
+        return item && !fixed.has(itemId) && ["top", "bottom", "one-piece", "shoes"].includes(classifyWardrobeRole(item));
       });
       if (pieces.some((itemId) => (appearances.get(itemId) ?? 0) >= 2)) continue;
       candidatePool.push(candidate);

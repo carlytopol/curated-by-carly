@@ -25,6 +25,20 @@ import { resolveServerRecommendationEngine } from "@/lib/recommendations/v2/acco
 import { generateMainAppV2Recommendation } from "@/lib/recommendations/v2/main-app.server";
 import { describeCloset, reviewWithStylist, STYLIST_REVIEW_VERSION, stylistRationale } from "@/lib/recommendations/engine/stylist-review";
 import { callStylistModel } from "@/lib/ai/stylist-review";
+import { dayKindFor, excludedByMemory, isMissingTableError, type WardrobeItemMemory } from "@/lib/recommendations/engine/wardrobe-memory";
+import { classifyWardrobeRole } from "@/lib/recommendations/engine/item-taxonomy";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** "Not this piece": replace the named pieces in one saved look, keeping the rest. */
+function readSwapRequest(requestContext: unknown) {
+  const swap = (requestContext as { swap?: { recommendationId?: unknown; removeItemIds?: unknown } } | null)?.swap;
+  if (!swap || typeof swap.recommendationId !== "string" || !UUID.test(swap.recommendationId)) return null;
+  const removeItemIds = Array.isArray(swap.removeItemIds)
+    ? [...new Set(swap.removeItemIds.filter((value): value is string => typeof value === "string" && UUID.test(value)))].slice(0, 6)
+    : [];
+  return removeItemIds.length ? { recommendationId: swap.recommendationId, removeItemIds } : null;
+}
 
 // Stylist Review adds one bounded model call (35s cap) after the rules.
 export const maxDuration = 60;
@@ -97,10 +111,31 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
       supabase.from("observed_style_signals").select("id,signal_type,subject,value,context,source_record_type,source_record_id,strength,occurred_at").eq("user_id", userId).order("occurred_at", { ascending: false }).limit(100),
       resolveFeatureStyleProfile(userId, "dress-my-day"),
     ]);
+    const swap = readSwapRequest(requestContext);
+    const [memoryResult, swapTargetResult] = await Promise.all([
+      supabase.from("wardrobe_item_preferences").select("clothing_item_id,scope,occasion_key").eq("user_id", userId),
+      swap
+        ? supabase.from("outfit_recommendations").select("id,option_index,status,daily_event_id,recommendation_items(clothing_item_id,position)").eq("id", swap.recommendationId).eq("user_id", userId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    // The memory table arrives with a manual migration; until then, carry on without it.
+    if (memoryResult.error && !isMissingTableError(memoryResult.error)) throw memoryResult.error;
+    if (swapTargetResult.error) throw swapTargetResult.error;
+    const itemMemories: WardrobeItemMemory[] = (memoryResult.data ?? []).map((row) => ({
+      clothingItemId: row.clothing_item_id,
+      scope: row.scope === "never" ? "never" : "occasion",
+      occasionKey: row.occasion_key,
+    }));
     const queryError = eventResult.error || closetResult.error || metadataResult.error || profileResult.error || recentOutfitResult.error || recentRecommendationResult.error || pairPreferenceResult.error || observedSignalResult.error;
     if (queryError) throw queryError;
     const event = eventResult.data;
     if (!event) return Response.json({ error: "Event not found." }, { status: 404 });
+    if (swap && swapTargetResult.data?.daily_event_id !== event.id) {
+      return Response.json({ error: "That look is no longer available to change. Ask Curated to consider the day again." }, { status: 404 });
+    }
+    if (swap && swapTargetResult.data?.status === "worn") {
+      return Response.json({ error: "This look is already in your Wardrobe History, so I have kept it as you wore it." }, { status: 409 });
+    }
 
     const closet = attachCanonicalGarmentEvidence({
       ownerUserId: userId,
@@ -167,8 +202,38 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
       timeZone,
       eventDate: typeof event.event_date === "string" ? event.event_date.slice(0, 10) : null,
     });
+    // Remembered corrections: never suggested, or not for this kind of day. A
+    // piece she names in her own notes still wins: an explicit request is newer.
+    const dayKind = dayKindFor(contextEvidence);
+    const remembered = excludedByMemory(itemMemories, dayKind);
+    let engineWardrobe = governedWardrobe.filter((item) => requiredItemIdSet.has(item.id) || !remembered.has(item.id));
+    let keptItemIds: string[] = [];
+    let removedItemIds: string[] = [];
+    if (swap) {
+      // Keep every other piece of the look in its place and reopen only the
+      // slots she asked to change. Every candidate then completes her look.
+      const currentIds = (swapTargetResult.data?.recommendation_items ?? [])
+        .sort((left, right) => left.position - right.position)
+        .map((item) => item.clothing_item_id);
+      const closetById = new Map(closet.map((item) => [item.id, item]));
+      removedItemIds = swap.removeItemIds.filter((itemId) => currentIds.includes(itemId));
+      if (!removedItemIds.length) return Response.json({ error: "Choose a piece from this look to replace." }, { status: 400 });
+      keptItemIds = currentIds.filter((itemId) => !removedItemIds.includes(itemId) && closetById.has(itemId));
+      const openRoles = new Set(removedItemIds.flatMap((itemId) => {
+        const item = closetById.get(itemId);
+        if (!item) return [];
+        const role = classifyWardrobeRole(item);
+        return role === "one-piece" ? ["one-piece", "top", "bottom"] : [role];
+      }));
+      const removed = new Set(removedItemIds);
+      engineWardrobe = [
+        ...keptItemIds.map((itemId) => closetById.get(itemId)!),
+        ...rankedCloset.filter((item) =>
+          openRoles.has(classifyWardrobeRole(item)) && !removed.has(item.id) && !keptItemIds.includes(item.id) && !remembered.has(item.id)),
+      ];
+    }
     const governed = generateGovernedRecommendations({
-      wardrobe: governedWardrobe,
+      wardrobe: engineWardrobe,
       context: contextEvidence,
       userId,
       styleProfile: withProfileNotes(toEngineStyleProfile(featureStyleProfile), userId, profileResult.data ? {
@@ -218,14 +283,15 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
           : [],
       },
       incompatiblePairs,
-      optionCount: 3,
+      optionCount: swap ? 1 : 3,
       eventPolicyEnabled: true,
-      requiredItemIds,
-      candidatePoolSize: 24,
+      requiredItemIds: swap ? [] : requiredItemIds,
+      candidatePoolSize: swap ? 12 : 24,
+      candidatePoolFixedItemIds: keptItemIds,
     });
     const engineFinishedAt = Date.now();
     const itemLabels = new Map(
-      governedWardrobe.map((item) => [item.id, wardrobeItemLabel(item)]),
+      closet.map((item) => [item.id, wardrobeItemLabel(item)]),
     );
     console.info("Dress My Day deterministic validation summary.", {
       eventId: event.id,
@@ -242,6 +308,12 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
       msUntilRulesFinished: engineFinishedAt - requestStartedAt,
       auditedItemCount: governed.eligibilityAudit.length,
     });
+    if (!governed.options.length && swap) {
+      const names = removedItemIds.map((itemId) => itemLabels.get(itemId)).filter(Boolean).join(" and ");
+      return Response.json({
+        error: `I could not find a replacement for ${names || "that piece"} that keeps the rest of this look sound for the day. “Another option” or “Consider again” will compose a fresh look.`,
+      }, { status: 409, headers: { "Cache-Control": "no-store" } });
+    }
     if (!governed.options.length) {
       const diagnostic = buildRecommendationDiagnostic({
         userId,
@@ -304,7 +376,10 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
             surveyLines,
           },
           closetDigest: describeCloset(closet),
-          optionCount: 3,
+          optionCount: swap ? 1 : 3,
+          request: swap
+            ? `She asked to replace ${removedItemIds.map((itemId) => itemLabels.get(itemId)).join(" and ")}; every candidate keeps the rest of her look. Choose the replacement that best completes it.`
+            : undefined,
           call: callStylistModel,
         });
         console.info("Stylist Review completed.", {
@@ -324,6 +399,44 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
           message: stylistError instanceof Error ? stylistError.message : "unknown",
         });
       }
+    }
+
+    if (swap) {
+      const chosen = options[0];
+      const recommendationId = swap.recommendationId;
+      const { error: updateError } = await supabase.from("outfit_recommendations")
+        .update({ summary: chosen.summary, rationale: chosen.rationale, engine_version: ENGINE_VERSION })
+        .eq("id", recommendationId).eq("user_id", userId);
+      if (updateError) throw updateError;
+      const { error: clearError } = await supabase.from("recommendation_items").delete().eq("recommendation_id", recommendationId);
+      if (clearError) throw clearError;
+      const swappedItemIds = [...new Set(chosen.wardrobeItemIds)];
+      const { error: insertError } = await supabase.from("recommendation_items").insert(
+        swappedItemIds.map((clothingItemId, position) => ({ recommendation_id: recommendationId, clothing_item_id: clothingItemId, position })),
+      );
+      if (insertError) throw insertError;
+      const byId = new Map(closet.map((item) => [item.id, item]));
+      const labelled = (itemIds: string[]) => itemIds.flatMap((itemId) => {
+        const item = byId.get(itemId);
+        return item ? [{ id: itemId, label: wardrobeItemLabel(item), category: item.category }] : [];
+      });
+      return Response.json({
+        engineVersion: ENGINE_VERSION,
+        option: {
+          id: recommendationId,
+          summary: chosen.summary,
+          rationale: chosen.rationale,
+          status: "suggested",
+          optionIndex: swapTargetResult.data?.option_index ?? 0,
+          wardrobeItems: labelled(swappedItemIds),
+        },
+        // What she may ask Curated to remember about the pieces she set aside.
+        remember: {
+          removed: labelled(removedItemIds),
+          pairedWith: labelled(keptItemIds.filter((itemId) => classifyWardrobeRole(byId.get(itemId)!) !== "fragrance")),
+          dayKind,
+        },
+      }, { headers: { "Cache-Control": "no-store" } });
     }
 
     const setId = randomUUID();
@@ -380,7 +493,7 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
     const recommendedCounts = new Map<string, number>();
     recommendationItems.forEach(({ clothing_item_id }) => recommendedCounts.set(clothing_item_id, (recommendedCounts.get(clothing_item_id) ?? 0) + 1));
     await Promise.all([...recommendedCounts].map(([itemId, addedCount]) => {
-      const item = governedWardrobe.find((candidate) => candidate.id === itemId);
+      const item = closet.find((candidate) => candidate.id === itemId);
       return supabase.from("clothing_items").update({
         last_recommended_at: now,
         recommendation_count: (item?.recommendation_count ?? 0) + addedCount,
@@ -388,7 +501,7 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
       }).eq("id", itemId).eq("user_id", userId);
     }));
 
-    const closetById = new Map(governedWardrobe.map((item) => [item.id, item]));
+    const closetById = new Map(closet.map((item) => [item.id, item]));
     const savedByIndex = new Map((savedRows ?? []).map((row) => [row.option_index, row]));
     return Response.json({
       engineVersion: ENGINE_VERSION,

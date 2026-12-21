@@ -24,6 +24,9 @@ test("expired recommendation sessions return an actionable authentication respon
 test("explicit owned pieces enter governed retrieval before rotation can omit them", () => {
   assert.match(routeSource, /resolveExplicitlyRequestedItemIds\(\s*closet,/);
   assert.match(routeSource, /const governedWardrobe = \[/);
-  assert.match(routeSource, /wardrobe: governedWardrobe/);
-  assert.match(routeSource, /requiredItemIds,/);
+  // Remembered corrections filter the governed wardrobe, but a piece she
+  // names explicitly is exempt: her current request is newer than any memory.
+  assert.match(routeSource, /let engineWardrobe = governedWardrobe\.filter\(\(item\) => requiredItemIdSet\.has\(item\.id\) \|\| !remembered\.has\(item\.id\)\)/);
+  assert.match(routeSource, /wardrobe: engineWardrobe/);
+  assert.match(routeSource, /requiredItemIds: swap \? \[\] : requiredItemIds,/);
 });
