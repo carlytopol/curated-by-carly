@@ -1219,15 +1219,18 @@ export function TodayWorkspace({ embedded = false }: { embedded?: boolean }) {
                               {markingWornId === activeRecommendation.id ? "Saving…" : activeRecommendation.status === "worn" ? "Saved to History" : "I wore this"}
                             </button>
                             <button
-                              onClick={() => options.length > 1 ? showAnotherOption(event.id, options.length) : void recommend(event.id)}
+                              // Step through the saved looks; after the last one, compose a fresh set of three.
+                              onClick={() => activeOptionIndex < options.length - 1
+                                ? showAnotherOption(event.id, options.length)
+                                : void recommend(event.id)}
                               disabled={recommendingEventId === event.id}
                               className={styles.secondary}
                             >
                               {recommendingEventId === event.id
-                                ? "Composing the look…"
-                                : options.length > 1
+                                ? "Composing three looks…"
+                                : activeOptionIndex < options.length - 1
                                   ? "Another option"
-                                  : "Consider again"}
+                                  : "Three new looks"}
                             </button>
                             <button
                               type="button"
