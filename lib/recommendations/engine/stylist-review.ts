@@ -109,7 +109,7 @@ const INSTRUCTIONS = [
   "Judge, in order: (1) one dressiness register — every piece, including the coat, shoes and bag, belongs to the same level of dressiness and to the occasion; a dressy coat over travel denim is wrong; (2) color — a coherent palette with intentional contrast; no clashing hues (e.g. blush pink against a red bag, cool lavender against warm orange), at most one strong accent color, respect colors she avoids; (3) fabric and weight — textures and weights belong together for the temperature (a heavy cable knit with a thin summer trouser is wrong; a warm knit with sturdy denim and leather boots is right); (4) context — the day she described, practicality honestly considered; (5) her proportions and stated style.",
   "Travel days: outerwear should be relaxed and practical (quilted jacket, puffer, parka, casual jacket); a tailored city coat reads too dressy for an airport. Cold days: boots or substantial closed shoes over delicate flats.",
   "Use her closet and Profile to infer her taste; dress her as her best self, not generically.",
-  "Aim for the requested number of distinct looks (they must not share a top, bottom or dress), offering her real variety in color and mood. Leave a slot empty only when every remaining candidate has a concrete flaw you could name (a clash, a dressiness mismatch, the wrong weight for the day) — never pad with such a look, but do not reject a sound look merely because another is slightly better.",
+  "Return the requested number of distinct looks, plus up to two reserves, ranked best first (picks must not share a top, bottom or dress), offering her real variety in color and mood. She expects a full set of choices: leave a look out only when it has a concrete flaw you could name (a clash, a dressiness mismatch, the wrong weight for the day), and never reject a sound look merely because another is slightly better.",
   "For each pick write a title of at most 6 words and a rationale of one or two sentences naming the specific color, fabric and dressiness logic. Describe only what is actually in the look; never claim a color echo or detail that is not there. Speak directly to her as \"you\" (never \"she\" or \"her\" or \"the client\"). Voice: calm, warm, specific, discreet; no hype, no exclamation marks, no mention of AI, scores, or rules.",
   "dayReading: one sentence on how you read the day (e.g. 'A cold travel day with errands after — warm, relaxed and put together.'). If the temperature was assumed, say so plainly.",
 ].join(" ");
@@ -121,7 +121,7 @@ const SCHEMA = {
     dayReading: { type: "string", maxLength: 240 },
     picks: {
       type: "array",
-      maxItems: 3,
+      maxItems: 5,
       items: {
         type: "object",
         additionalProperties: false,
@@ -175,6 +175,29 @@ export function buildStylistRequest(input: {
  * looks that reuse a main garment are dropped. Returns null when nothing usable
  * remains, so the caller keeps the rule-ranked edit.
  */
+function mainGarmentIds(outfit: GovernedOutfit) {
+  const { foundation } = outfit.composition;
+  return foundation.kind === "dress-or-jumpsuit" ? [foundation.onePiece.id] : [foundation.top.id, foundation.bottom.id];
+}
+
+/**
+ * The rule-ranked looks needed to bring the stylist's choice up to `wanted`,
+ * each sharing no top, bottom or dress with a look already chosen.
+ */
+export function completeOptionSet(chosen: GovernedOutfit[], pool: GovernedOutfit[], wanted: number) {
+  const used = new Set(chosen.flatMap(mainGarmentIds));
+  const extra: GovernedOutfit[] = [];
+  for (const outfit of pool) {
+    if (chosen.length + extra.length >= wanted) break;
+    if (chosen.includes(outfit)) continue;
+    const main = mainGarmentIds(outfit);
+    if (main.some((id) => used.has(id))) continue;
+    main.forEach((id) => used.add(id));
+    extra.push(outfit);
+  }
+  return extra;
+}
+
 export function acceptStylistDecision(
   raw: string,
   candidates: CandidateDescription[],
