@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { DailyEvent, OutfitRecommendation } from "@/types/daily-event";
 import { GoogleCalendarPanel } from "./google-calendar-panel";
 import { AppleCalendarPanel } from "./apple-calendar-panel";
 import { RecommendationFollowUp } from "./recommendation-follow-up";
 import { NotThisPiece } from "./not-this-piece";
+import { LookComposition, stylingFromRationale } from "@/components/lookbook/look-composition";
 import { AgendaBrief } from "./agenda-brief";
 import { suggestedAvailabilityAfterWear, type WearAvailabilityChoice } from "@/lib/recommendations/wear-review";
 import {
@@ -90,64 +91,6 @@ function localDateKey(date = new Date()) {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-function LinkedOutfitDescription({
-  rationale,
-  items,
-  returnTo,
-}: {
-  rationale: string;
-  items: NonNullable<DailyEvent["recommendation"]>["wardrobeItems"];
-  returnTo: string;
-}) {
-  const nodes: ReactNode[] = [];
-  const lowerRationale = rationale.toLowerCase();
-  let cursor = 0;
-  let linkedCount = 0;
-
-  while (cursor < rationale.length) {
-    const next = items
-      .map((item) => {
-        const garmentName = item.label.includes(" — ") ? item.label.split(" — ").slice(1).join(" — ") : item.label;
-        const fullIndex = lowerRationale.indexOf(item.label.toLowerCase(), cursor);
-        const garmentIndex = lowerRationale.indexOf(garmentName.toLowerCase(), cursor);
-        return fullIndex >= 0
-          ? { item, index: fullIndex, matchLength: item.label.length }
-          : { item, index: garmentIndex, matchLength: garmentName.length };
-      })
-      .filter(({ index }) => index >= 0)
-      .sort((a, b) => a.index - b.index || b.item.label.length - a.item.label.length)[0];
-    if (!next) break;
-    if (next.index > cursor) nodes.push(rationale.slice(cursor, next.index));
-    nodes.push(
-      <Link
-        key={`${next.item.id}-${next.index}`}
-        href={`/closet/${encodeURIComponent(next.item.id)}?returnTo=${encodeURIComponent(returnTo)}`}
-      >
-        {next.item.label}
-      </Link>,
-    );
-    linkedCount += 1;
-    cursor = next.index + next.matchLength;
-  }
-  nodes.push(rationale.slice(cursor));
-
-  if (!linkedCount && items.length) {
-    nodes.push(" The complete look includes ");
-    items.forEach((item, index) => {
-      if (index > 0) nodes.push(index === items.length - 1 ? " and " : ", ");
-      nodes.push(
-        <Link
-          key={item.id}
-          href={`/closet/${encodeURIComponent(item.id)}?returnTo=${encodeURIComponent(returnTo)}`}
-        >
-          {item.label}
-        </Link>,
-      );
-    });
-    nodes.push(".");
-  }
-  return <>{nodes}</>;
-}
 
 export function TodayWorkspace({ embedded = false }: { embedded?: boolean }) {
   const todayKey = localDateKey();
@@ -1257,18 +1200,16 @@ export function TodayWorkspace({ embedded = false }: { embedded?: boolean }) {
                       </p>
                       {activeRecommendation ? (
                         <>
-                          <h4 className={styles.lookTitle} aria-live="polite">
-                            {activeRecommendation.summary}
-                          </h4>
-                          {activeRecommendation.rationale && (
-                            <p className={styles.outfitDescription}>
-                              <LinkedOutfitDescription
-                                rationale={activeRecommendation.rationale}
-                                items={activeRecommendation.wardrobeItems}
-                                returnTo={`/today?event=${encodeURIComponent(event.id)}&option=${activeOptionIndex}#event-${encodeURIComponent(event.id)}`}
-                              />
-                            </p>
-                          )}
+                          <div aria-live="polite">
+                            <LookComposition
+                              key={activeRecommendation.id}
+                              title={activeRecommendation.summary}
+                              headingLevel={4}
+                              pieces={activeRecommendation.wardrobeItems}
+                              styling={stylingFromRationale(activeRecommendation.rationale, activeRecommendation.wardrobeItems)}
+                              pieceHref={(piece) => `/closet/${encodeURIComponent(piece.id)}?returnTo=${encodeURIComponent(`/today?event=${encodeURIComponent(event.id)}&option=${activeOptionIndex}#event-${encodeURIComponent(event.id)}`)}`}
+                            />
+                          </div>
                           <div className={styles.actions}>
                             <button
                               disabled={activeRecommendation.status === "worn" || markingWornId === activeRecommendation.id}

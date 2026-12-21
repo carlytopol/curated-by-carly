@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { isRetryableTravelFailure, TRAVEL_CONVERSATION_LIFETIME_MS } from "@/lib/travel/reliability";
+import { attachTravelLooks, travelAnswerText, travelLooksFrom, type TravelLook } from "@/lib/travel/looks";
+import { LookComposition } from "@/components/lookbook/look-composition";
 
 type Message = { role: "user" | "assistant"; content: string };
 type SavedMessage = Message & { id: string; createdAt: string };
@@ -28,7 +30,25 @@ function moment(value: string) {
 }
 
 function MessageText({ content }: { content: string }) {
-  return <div className="space-y-3">{content.split(/\n\s*\n/).filter(Boolean).map((part, index) => <p key={index} className="whitespace-pre-wrap text-sm leading-7">{part}</p>)}</div>;
+  return <div className="space-y-3">{travelAnswerText(content).split(/\n\s*\n/).filter(Boolean).map((part, index) => <p key={index} className="whitespace-pre-wrap text-sm leading-7">{part}</p>)}</div>;
+}
+
+/** The looks a travel reply proposes, as lookbook pages beneath its text. */
+function TravelLookbook({ content, onAnother }: { content: string; onAnother?: (look: TravelLook) => void }) {
+  const looks = travelLooksFrom(content);
+  if (!looks.length) return null;
+  return <div className="mt-7 space-y-12 border-t border-[#a07c45]/20 pt-7">{looks.map((look, index) => (
+    <LookComposition
+      key={`${look.title}-${index}`}
+      occasion={look.occasion || `Look ${index + 1}`}
+      title={look.title}
+      pieces={look.pieces}
+      suggested={look.suggested}
+      styling={look.styling}
+      pieceHref={(piece) => `/closet/${encodeURIComponent(piece.id)}?returnTo=${encodeURIComponent("/packing")}`}
+      actions={onAnother && <button type="button" onClick={() => onAnother(look)} className="mt-4 min-h-11 text-sm text-[#704154] underline underline-offset-4">Show me another look for this</button>}
+    />
+  ))}</div>;
 }
 
 export function PackingChat() {
@@ -99,7 +119,7 @@ export function PackingChat() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...trip, message: firstRequest ? "" : userText, conversationId, clientRequestId }),
       });
-      const body = await response.json().catch(() => ({})) as PackingErrorResponse & { answer?: string };
+      const body = await response.json().catch(() => ({})) as PackingErrorResponse & { answer?: string; looks?: TravelLook[] };
       if (!response.ok) {
         if (body.conversationId) setConversationId(body.conversationId);
         if (body.code === "conversation_expired" || body.code === "conversation_unavailable") setConversationId("");
@@ -110,7 +130,7 @@ export function PackingChat() {
         throw error;
       }
       if (!body.conversationId || !body.answer) throw new Error("Travel guidance returned an incomplete response.");
-      setConversationId(body.conversationId); setMessages((current) => [...current, { role: "assistant", content: body.answer! }]); setRetryRequest(null); setStatus("");
+      setConversationId(body.conversationId); setMessages((current) => [...current, { role: "assistant", content: attachTravelLooks(body.answer!, Array.isArray(body.looks) ? body.looks : []) }]); setRetryRequest(null); setStatus("");
     } catch (error) {
       if (!firstRequest) setDraft(userText);
       setRetryRequest((error as Error & { retryable?: boolean }).retryable === false ? null : { userText, firstRequest, clientRequestId });
@@ -151,7 +171,7 @@ export function PackingChat() {
     <section className="paper-panel mx-auto mt-7 max-w-5xl overflow-hidden rounded-[1.5rem] sm:mt-12 sm:rounded-[2rem]">
       {messages.length > 0 && <div className="border-b border-[#a07c45]/20">{messages.map((message, index) => message.role === "user" ?
         <article key={index} className="border-b border-[#173d31]/[.06] px-4 py-5 sm:px-8"><div className="ml-auto max-w-[90%] rounded-[1.25rem] bg-[#eee3e4] px-4 py-3 text-[#3d2b32] sm:max-w-[80%]"><p className="mb-1 text-[.62rem] uppercase tracking-[.16em] text-[#8b6570]">You</p><MessageText content={message.content} /></div></article> :
-        <article key={index} className="grid grid-cols-[2rem_1fr] gap-3 border-b border-[#173d31]/[.06] bg-[#fffdf9] px-4 py-5 text-[#3d4541] sm:grid-cols-[2.5rem_1fr] sm:px-8"><span className="flex h-8 w-8 items-center justify-center rounded-full border border-[#a07c45]/45 font-serif text-[#704154]">C</span><div className="min-w-0"><p className="mb-2 text-[.62rem] uppercase tracking-[.18em] text-[#8a6f43]">Curated</p><MessageText content={message.content} /></div></article>)}
+        <article key={index} className="grid grid-cols-[2rem_1fr] gap-3 border-b border-[#173d31]/[.06] bg-[#fffdf9] px-4 py-5 text-[#3d4541] sm:grid-cols-[2.5rem_1fr] sm:px-8"><span className="flex h-8 w-8 items-center justify-center rounded-full border border-[#a07c45]/45 font-serif text-[#704154]">C</span><div className="min-w-0"><p className="mb-2 text-[.62rem] uppercase tracking-[.18em] text-[#8a6f43]">Curated</p><MessageText content={message.content} /><TravelLookbook content={message.content} onAnother={isSending ? undefined : (look) => void submitTravelRequest(`Please suggest another look for ${look.occasion || look.title}, from my own wardrobe.`, false, true, crypto.randomUUID())} /></div></article>)}
         {isSending && <div className="grid grid-cols-[2rem_1fr] gap-3 bg-[#fffdf9] px-4 py-5 text-sm text-[#805844] sm:px-8"><span className="flex h-8 w-8 items-center justify-center rounded-full border border-[#a07c45]/45 font-serif text-[#704154]">C</span><p className="pt-1.5">{status}</p></div>}<div ref={endRef} /></div>}
 
       <form onSubmit={send} className="p-5 sm:p-8">
@@ -179,6 +199,6 @@ function Archive({ conversation, onRename, onDelete }: { conversation: SavedConv
   const [editing, setEditing] = useState(false); const [title, setTitle] = useState(conversation.title); const [status, setStatus] = useState("");
   async function save() { try { await onRename(conversation.id, title); setEditing(false); setStatus(""); } catch { setStatus("The name could not be saved."); } }
   async function remove() { if (!window.confirm("Permanently delete this travel conversation?")) return; try { await onDelete(conversation.id); } catch { setStatus("The journey could not be deleted."); } }
-  return <details className="rounded-2xl border border-[#704154]/12 bg-[#fffdf9] px-4 py-3 open:pb-5"><summary className="cursor-pointer list-none"><div className="flex justify-between gap-4"><div className="min-w-0"><p className="truncate font-serif text-lg text-[#54263a]">{conversation.title}</p><p className="mt-1 text-[.68rem] uppercase tracking-[.14em] text-[#8a6f43]">{moment(conversation.createdAt)}</p></div><span>⌄</span></div></summary><div className="mt-4 space-y-3 border-t border-[#a07c45]/15 pt-4">{conversation.messages.map((message) => <div key={message.id} className={message.role === "user" ? "ml-auto max-w-[90%] rounded-xl bg-[#eee3e4] px-4 py-3" : "rounded-xl bg-white px-4 py-3"}><p className="mb-1 text-[.58rem] uppercase tracking-[.16em] text-[#8b6570]">{message.role === "user" ? "You" : "Curated"}</p><MessageText content={message.content} /></div>)}
+  return <details className="rounded-2xl border border-[#704154]/12 bg-[#fffdf9] px-4 py-3 open:pb-5"><summary className="cursor-pointer list-none"><div className="flex justify-between gap-4"><div className="min-w-0"><p className="truncate font-serif text-lg text-[#54263a]">{conversation.title}</p><p className="mt-1 text-[.68rem] uppercase tracking-[.14em] text-[#8a6f43]">{moment(conversation.createdAt)}</p></div><span>⌄</span></div></summary><div className="mt-4 space-y-3 border-t border-[#a07c45]/15 pt-4">{conversation.messages.map((message) => <div key={message.id} className={message.role === "user" ? "ml-auto max-w-[90%] rounded-xl bg-[#eee3e4] px-4 py-3" : "rounded-xl bg-white px-4 py-3"}><p className="mb-1 text-[.58rem] uppercase tracking-[.16em] text-[#8b6570]">{message.role === "user" ? "You" : "Curated"}</p><MessageText content={message.content} />{message.role === "assistant" && <TravelLookbook content={message.content} />}</div>)}
     {editing ? <div className="flex gap-2"><input value={title} onChange={(e) => setTitle(e.target.value)} className="min-h-10 flex-1 rounded-xl border bg-white px-3 text-sm" /><button type="button" onClick={() => void save()} className="rounded-full bg-[#704154] px-4 text-xs text-white">Save</button></div> : <div className="flex gap-4"><button type="button" onClick={() => setEditing(true)} className="text-xs text-[#704154] underline">Rename</button><button type="button" onClick={() => void remove()} className="text-xs text-[#984b43] underline">Delete permanently</button></div>}{status && <p className="text-xs text-[#805844]">{status}</p>}</div></details>;
 }
