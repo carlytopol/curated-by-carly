@@ -200,6 +200,11 @@ export type GovernedOutfit = {
 
 export type GovernedRecommendationResult = {
   options: GovernedOutfit[];
+  /**
+   * A varied pool of complete outfits that already passed every hard rule,
+   * for a later whole-look judgment (Stylist Review). Empty unless requested.
+   */
+  candidatePool?: GovernedOutfit[];
   confidence: ConfidenceLevel;
   context: ContextEvidence;
   rejectedCandidateCount: number;

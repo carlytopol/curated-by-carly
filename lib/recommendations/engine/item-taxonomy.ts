@@ -127,18 +127,20 @@ export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits
   ) formality = evidenceFormality.value;
   else if (/\b(black.?tie|gala|formal|gowns?|tuxedo)\b/.test(value)) formality = 5;
   else if (occasionLaceFoundation || /\b(cocktail|evening|satin|silk|charmeuse|sequined?|beaded|embellished|organza|tulle)\b/.test(value)) formality = 4;
+  else if (role === "layer" && /\b(fur(?:[- ]trim(?:med)?|[- ]collar(?:ed)?)?|faux fur|velvet|cape|brocade|dressy|opera)\b/.test(value)) formality = 4;
   else if (/\b(blazers?|tailored|dress shirts?|loafers?|pumps?)\b/.test(value)) formality = 3;
   else if (/\b(casual|denim|chambray|jeans?|tees?|tanks?|sneakers?|shorts|utility)\b/.test(value)) formality = 2;
   else if (/\b(active|athletic|sweatshirts?|hoodies?|gym|swim|cover.?ups?|kaftans?)\b/.test(value)) formality = 1;
 
   let warmth: number | null = null;
-  if (/\b(wool|cashmere|fleece|cable.?knit|puffer|heavy|thermal)\b/.test(value)) warmth = 5;
+  if (/\b(wool|cashmere|fleece|cable.?knit|puffer|(?<!button[- ])down(?![- ]front)|padded|parka|shearling|heavy|thermal)\b/.test(value)) warmth = 5;
+  else if (role === "layer" && /\b(quilted|insulated|lined|peacoat|overcoat)\b/.test(value)) warmth = 4;
   else if (/\b(sweaters?|sweatshirts?|hoodies?|pullovers?|knit|coats?|boots?)\b/.test(value)) warmth = 4;
   else if (/\b(jackets?|blazers?|long.?sleeves?|denim)\b/.test(value)) warmth = 3;
   else if (/\b(short.?sleeves?|cotton|linen|chambray)\b/.test(value)) warmth = 2;
   else if (/\b(tanks?|sleeveless|shorts|sandals?|slides?|swim)\b/.test(value)) warmth = 1;
 
-  const statement = /\b(sequins?|beaded|embellished|embroidered|embroidery|multicolou?r|multi-color|metallic|glitter|brocade|jacquard|baroque|graphic|animal|floral|bold print|printed|patterned|lace|two-tone|color-?block(?:ed)?|colour-?block(?:ed)?|contrast(?:ing)?)\b|\bblack(?:\s+and\s+|-and-)?white\b/.test(value);
+  const statement = /\b(sequins?|beaded|embellished|embroidered|embroidery|multicolou?r|multi-color|metallic|glitter|brocade|jacquard|baroque|graphic|animal|floral|bold print|printed|patterned|mixed.?pattern|multi.?pattern|plaid|tartan|houndstooth|snake.?skin|leopard|zebra|lace|two-tone|color-?block(?:ed)?|colour-?block(?:ed)?|contrast(?:ing)?)\b|\bblack(?:\s+and\s+|-and-)?white\b/.test(value);
   const solid = /\bsolid\b/.test(value) || (!statement && Boolean(item.color));
   const blueDenim = /\b(blue|navy|indigo|chambray|wash)\b/.test(value) && /\b(denim|chambray|jeans?)\b/.test(value);
   const pump = /\b(pumps?|court shoes?|high heels?)\b/.test(value);

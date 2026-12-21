@@ -23,6 +23,11 @@ import { attachCanonicalGarmentEvidence, type MetadataSuggestionRow } from "@/li
 import { createClient } from "@/lib/supabase/server";
 import { resolveServerRecommendationEngine } from "@/lib/recommendations/v2/account-routing.server";
 import { generateMainAppV2Recommendation } from "@/lib/recommendations/v2/main-app.server";
+import { describeCloset, reviewWithStylist, STYLIST_REVIEW_VERSION, stylistRationale } from "@/lib/recommendations/engine/stylist-review";
+import { callStylistModel } from "@/lib/ai/stylist-review";
+
+// Stylist Review adds one bounded model call (35s cap) after the rules.
+export const maxDuration = 60;
 
 const ENGINE_VERSION = RECOMMENDATION_ENGINE_VERSION;
 
@@ -215,6 +220,7 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
       optionCount: 3,
       eventPolicyEnabled: true,
       requiredItemIds,
+      candidatePoolSize: 24,
     });
     const itemLabels = new Map(
       governedWardrobe.map((item) => [item.id, wardrobeItemLabel(item)]),
@@ -270,11 +276,51 @@ export async function POST(request: Request, context: RouteContext<"/api/daily-e
         rejectionReasons: Object.keys(rejectionCounts),
       }, { status: 409, headers: { "Cache-Control": "no-store" } });
     }
-    const options = governed.options.map((option) => ({
+    let options = governed.options.map((option) => ({
       summary: option.summary,
       rationale: option.rationale,
       wardrobeItemIds: option.itemIds,
     }));
+    // Stylist Review: whole-look taste (color, fabric, one dressiness register)
+    // over outfits that already passed every rule. It can only choose among
+    // them; any failure keeps the rule-ranked edit above.
+    if (process.env.CURATED_STYLIST_REVIEW !== "off" && (governed.candidatePool?.length ?? 0) >= 2) {
+      const startedAt = Date.now();
+      try {
+        const surveyLines = [...featureStyleProfile.explicit, ...featureStyleProfile.inferred]
+          .map((preference) => `${preference.subject}: ${typeof preference.value === "string" ? preference.value : JSON.stringify(preference.value)}`)
+          .slice(0, 40);
+        const decision = await reviewWithStylist({
+          pool: governed.candidatePool!,
+          context: governed.context,
+          profile: {
+            proportions: profileResult.data?.proportions ?? null,
+            fitNotes: profileResult.data?.fit_notes ?? null,
+            styleNotes: profileResult.data?.style_notes ?? null,
+            surveyLines,
+          },
+          closetDigest: describeCloset(closet),
+          optionCount: 3,
+          call: callStylistModel,
+        });
+        console.info("Stylist Review completed.", {
+          eventId: event.id, version: STYLIST_REVIEW_VERSION, poolSize: governed.candidatePool!.length,
+          chosen: decision?.chosen.length ?? 0, elapsedMs: Date.now() - startedAt,
+        });
+        if (decision) {
+          options = decision.chosen.map((pick) => ({
+            summary: pick.title || "A considered edit",
+            rationale: stylistRationale(pick.outfit, pick, governed.context),
+            wardrobeItemIds: pick.outfit.itemIds,
+          }));
+        }
+      } catch (stylistError) {
+        console.warn("Stylist Review unavailable; keeping the rule-ranked edit.", {
+          eventId: event.id, elapsedMs: Date.now() - startedAt,
+          message: stylistError instanceof Error ? stylistError.message : "unknown",
+        });
+      }
+    }
 
     const setId = randomUUID();
     const rows = options.map((option, optionIndex) => ({

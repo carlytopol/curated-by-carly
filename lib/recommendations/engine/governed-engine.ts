@@ -430,6 +430,8 @@ export function generateGovernedRecommendations(input: {
   optionCount?: number;
   eventPolicyEnabled?: boolean;
   requiredItemIds?: string[];
+  /** How many valid, varied outfits to return for Stylist Review (default 0). */
+  candidatePoolSize?: number;
 }): GovernedRecommendationResult {
   // Resolve and interpret once per request. The resulting immutable brief is
   // carried through eligibility, whole-outfit cohesion, editorial review, and
@@ -506,10 +508,23 @@ export function generateGovernedRecommendations(input: {
   // A coat or jacket finishes any cool, cold or freezing day when one is
   // eligible. Previously the outer layer was never composed at all.
   const coldSeverity = input.context.constraintMatrix.coldSeverity ?? "none";
-  const allLayers = coldAtLeast(coldSeverity, "cool") ? byRole("layer") : [];
-  // On a cold day a blazer is not a coat. Use real warmth when the closet has it.
+  // The coat is part of the look, not a weather patch. It must sit inside the
+  // day's formality range, and a quiet neutral coat is preferred over a
+  // statement or dressy one. On a cold day a blazer is not a coat.
+  const ceiling = input.context.dressingPosture.formalityCeiling;
+  const NEUTRAL_LAYER = /\b(black|navy|camel|tan|grey|gray|charcoal|ivory|cream|brown|beige|olive|khaki|chocolate)\b/;
+  const layerRank = (item: EngineWardrobeItem) => {
+    const value = traits(item);
+    const neutral = NEUTRAL_LAYER.test(`${item.color ?? ""} ${value.text}`.toLowerCase());
+    return (value.pattern === "statement" ? 2 : 0) + (neutral ? 0 : 1);
+  };
+  const allLayers = coldAtLeast(coldSeverity, "cool")
+    ? byRole("layer").filter((item) => (traits(item).formality ?? 0) <= ceiling)
+    : [];
   const warmLayers = allLayers.filter((item) => (traits(item).warmth ?? 0) >= 4);
-  const layerCandidates = coldAtLeast(coldSeverity, "cold") && warmLayers.length ? warmLayers : allLayers;
+  const pool = coldAtLeast(coldSeverity, "cold") && warmLayers.length ? warmLayers : allLayers;
+  const bestRank = pool.length ? Math.min(...pool.map(layerRank)) : 0;
+  const layerCandidates = pool.filter((item) => layerRank(item) === bestRank);
   const fragranceCandidates = byRole("fragrance");
   const requiredItems = (input.requiredItemIds ?? []).flatMap((itemId) => {
     const item = input.wardrobe.find((candidate) => candidate.id === itemId);
@@ -648,6 +663,23 @@ export function generateGovernedRecommendations(input: {
       Number(usesRecentlyRecommendedMain(right.composition));
     return rotationDifference || right.assessment.score - left.assessment.score;
   });
+  // A varied pool for whole-look review: each garment and shoe may appear only
+  // a few times, so the reviewer compares genuinely different directions.
+  const candidatePool: GovernedOutfit[] = [];
+  const poolSize = input.candidatePoolSize ?? 0;
+  if (poolSize > 0) {
+    const appearances = new Map<string, number>();
+    for (const candidate of candidates) {
+      const pieces = candidate.itemIds.filter((itemId) => {
+        const item = eligible.find((entry) => entry.id === itemId);
+        return item && ["top", "bottom", "one-piece", "shoes"].includes(classifyWardrobeRole(item));
+      });
+      if (pieces.some((itemId) => (appearances.get(itemId) ?? 0) >= 2)) continue;
+      candidatePool.push(candidate);
+      pieces.forEach((itemId) => appearances.set(itemId, (appearances.get(itemId) ?? 0) + 1));
+      if (candidatePool.length >= poolSize) break;
+    }
+  }
   const options: GovernedOutfit[] = [];
   const usedMain = new Set<string>();
   const usedShoes = new Set<string>();
@@ -700,6 +732,7 @@ export function generateGovernedRecommendations(input: {
     : "low";
   return {
     options,
+    candidatePool,
     confidence,
     context: input.context,
     rejectedCandidateCount,

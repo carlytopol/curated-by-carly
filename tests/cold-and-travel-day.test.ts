@@ -4,6 +4,7 @@ import { buildContextEvidence } from "@/lib/recommendations/engine/context-evide
 import { generateGovernedRecommendations } from "@/lib/recommendations/engine/governed-engine";
 import { auditItemEligibility } from "@/lib/recommendations/engine/event-policy";
 import { resolveColdSeverity } from "@/lib/recommendations/engine/climate";
+import { buildStylistRequest, acceptStylistDecision, reviewWithStylist } from "@/lib/recommendations/engine/stylist-review";
 import type { EngineWardrobeItem } from "@/lib/recommendations/engine/types";
 import { classifyOccasion, inferDressCode } from "@/lib/daily-agenda/classify";
 import type { DailyAgendaItem } from "@/types/daily-agenda";
@@ -190,4 +191,57 @@ test("on a freezing travel day, flat boots are eligible and heeled boots stay ou
   assert.equal(auditItemEligibility(boots, day).eligible, true, "flat boots are eligible on a freezing travel day");
   assert.equal(auditItemEligibility(heeledBoots, day).eligible, false, "heeled boots are not");
   assert.ok(result.options.every((option) => option.composition.shoes.id !== heeledBoots.id));
+});
+
+test("on a cold travel day the coat is a quiet neutral one, not a dressy or patterned statement", () => {
+  const pieces = mixedWardrobe();
+  const furCoat = item("Outerwear", "Double-breasted coat with fur collar", { season: "Winter", color: "Blue-gray with tan collar" });
+  const patternCoat = item("Outerwear", "Textured mixed-pattern long coat", { season: "Winter", color: "Gray, black, Tan" });
+  const plainCoat = item("Outerwear", "Black collared mid-length coat", { season: "Winter", color: "Black" });
+  const wardrobe = [...Object.values(pieces).filter((piece) => piece.category !== "Outerwear"), furCoat, patternCoat, plainCoat];
+  const day = context({ title: "Traveling from Daytona Beach to Atlanta", temperature: 34, high: 48, startTime: "2026-12-21T09:00:00-05:00" });
+  const result = generateGovernedRecommendations({ wardrobe, context: day });
+  assert.ok(result.options.length);
+  for (const option of result.options) assert.equal(option.composition.outerLayer?.id, plainCoat.id, option.rationale);
+});
+
+test("a button-down shirt is not mistaken for down outerwear", () => {
+  const cold = context({ title: "Lunch", temperature: 40, high: 45 });
+  const shirt = item("Shirts / Tees", "Light blue short-sleeve chambray popover shirt", { subcategory: "Button-Down Shirts", season: "Autumn" });
+  assert.equal(auditItemEligibility(shirt, cold).eligible, false);
+});
+
+
+function poolFor() {
+  const day = context({ title: "Traveling from Daytona Beach to Atlanta", temperature: 34, high: 48, startTime: "2026-12-21T09:00:00-05:00" });
+  const result = generateGovernedRecommendations({ wardrobe: Object.values(mixedWardrobe()), context: day, candidatePoolSize: 12 });
+  return { day, pool: result.candidatePool ?? [] };
+}
+
+test("the engine hands the stylist a varied pool of outfits that all passed the rules", () => {
+  const { pool } = poolFor();
+  assert.ok(pool.length >= 2);
+  for (const outfit of pool) assert.ok(!/sundress|stiletto|pump/i.test(JSON.stringify(outfit.itemIds)));
+});
+
+test("the stylist can only choose from the pool: unknown, repeated and clashing picks are dropped", () => {
+  const { day, pool } = poolFor();
+  const { candidates, request } = buildStylistRequest({ pool, context: day, profile: { proportions: "Petite" }, closetDigest: "", optionCount: 3 });
+  assert.match(request.input, /Travel day/);
+  assert.match(request.input, /Proportions: Petite/);
+  const raw = JSON.stringify({ dayReading: "A cold travel day.", picks: [
+    { key: "L999", title: "Invented", rationale: "Not in the pool." },
+    { key: "L1", title: "First", rationale: "Good." },
+    { key: "L1", title: "Again", rationale: "Repeated." },
+  ] });
+  const decision = acceptStylistDecision(raw, candidates, 3);
+  assert.equal(decision?.chosen.length, 1);
+  assert.equal(decision?.chosen[0].outfit, pool[0]);
+});
+
+test("a broken or empty stylist answer keeps the rule-ranked edit", async () => {
+  const { day, pool } = poolFor();
+  assert.equal(acceptStylistDecision("not json", [], 3), null);
+  const decision = await reviewWithStylist({ pool, context: day, profile: {}, closetDigest: "", optionCount: 3, call: async () => JSON.stringify({ dayReading: "", picks: [] }) });
+  assert.equal(decision, null);
 });
