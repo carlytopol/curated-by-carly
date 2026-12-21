@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { Cormorant_Garamond, Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { Navigation } from "@/components/site/navigation";
 import { SiteFooter } from "@/components/site/footer";
 import { getCurrentIdentity } from "@/lib/auth/current-user";
@@ -15,10 +16,16 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const editorialSerif = Cormorant_Garamond({
+// Cormorant Garamond (SIL Open Font License), kept with the app so builds
+// never depend on downloading it.
+const editorialSerif = localFont({
   variable: "--font-editorial-serif",
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+  src: [
+    { path: "./fonts/cormorant-garamond-latin-400.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/cormorant-garamond-latin-500.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/cormorant-garamond-latin-600.woff2", weight: "600", style: "normal" },
+  ],
+  fallback: ["Georgia", "Times New Roman", "serif"],
 });
 
 export const metadata: Metadata = {
