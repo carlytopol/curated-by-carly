@@ -31,6 +31,7 @@ import type {
   OutfitFactor,
 } from "./types";
 import { postureItemPriority } from "./dressing-posture";
+import { coldAtLeast, withoutPlaceNames } from "./climate";
 import { preferFreshMainItems } from "../rotation";
 
 const WEIGHTS: Record<OutfitFactor, number> = {
@@ -114,7 +115,8 @@ function hardReject(items: EngineWardrobeItem[], context: ContextEvidence, pairs
   if (matrix.heatSeverity === "extreme" && itemTraits.some((value) => value.longSleeve)) reasons.push("extreme-heat-long-sleeve");
   if (matrix.heatSeverity === "extreme" && itemTraits.some((value) => value.suedeFootwear || value.boots)) reasons.push("extreme-heat-footwear");
   if (matrix.heatSeverity === "extreme" && itemTraits.some((value) => value.fauxLeatherGarment)) reasons.push("extreme-heat-nonbreathable-garment");
-  if (Number.isFinite(heat) && heat <= 45 && itemTraits.some((value) => value.role !== "fragrance" && value.warmth === 1)) reasons.push("too-cold");
+  const coldDay = (Number.isFinite(heat) && heat <= 45) || coldAtLeast(matrix.coldSeverity, "cold");
+  if (coldDay && itemTraits.some((value) => !["fragrance", "bag", "accessory"].includes(value.role) && value.warmth === 1)) reasons.push("too-cold");
   if ((context.weather.precipitationChance.value ?? 0) >= 55 && itemTraits.some((value) => /\b(suede|satin|silk|open toe)\b/.test(value.text))) reasons.push("rain-sensitive");
   if (context.walking.value === "high" && itemTraits.some((value) => value.role === "shoes" && (value.walkability ?? 3) <= 1)) reasons.push("not-walkable");
   const scenario = `${context.agendaItem.title} ${context.venue.value ?? ""} ${context.userNotes.value ?? ""}`.toLowerCase();
@@ -153,7 +155,7 @@ function hardReject(items: EngineWardrobeItem[], context: ContextEvidence, pairs
     reasons.push("unverified-formality-floor");
   }
   const allText = foundation.map((value) => value.text).join(" ");
-  const waterOccasion = /\b(beach|pool|swim|cabana)\b/i.test(`${context.agendaItem.title} ${context.userNotes.value || ""}`);
+  const waterOccasion = /\b(beach|pool|swim|cabana)\b/i.test(withoutPlaceNames(`${context.agendaItem.title} ${context.userNotes.value || ""}`));
   if (!waterOccasion && /\b(cover.?up|swim cover|bathing|kaftan)\b/.test(allText)) reasons.push("swim-only-item");
   const hardCodes = new Set(matrix.hard.map((entry) => entry.code));
   const shoe = itemTraits.find((value) => value.role === "shoes");
@@ -304,13 +306,20 @@ function assess(items: EngineWardrobeItem[], context: ContextEvidence, pairs: In
   const foundation = values.filter((value) => ["top", "bottom", "one-piece"].includes(value.role));
   const formalityAverage = average(foundation.map((value) => value.formality));
   const heat = effectiveHeat(context);
-  const warmthAverage = average(values.filter((value) => value.role !== "fragrance").map((value) => value.warmth));
+  const coldDayScoring = coldAtLeast(context.constraintMatrix.coldSeverity, "cold");
+  // On a cold day an unrated shoe is assumed light (2), so boots outrank
+  // ballet flats instead of the flats simply not being counted.
+  const warmthAverage = average(values
+    .filter((value) => !["fragrance", "bag", "accessory"].includes(value.role))
+    .map((value) => coldDayScoring && value.role === "shoes" && value.warmth == null ? 2 : value.warmth));
   const shoe = values.find((value) => value.role === "shoes");
   const factorScores: OutfitAssessment["factorScores"] = {
     occasion: target != null && formalityAverage != null ? Math.max(0, 100 - Math.abs(target - formalityAverage) * 28) : null,
-    weather: Number.isFinite(heat) && warmthAverage != null
-      ? heat >= 82 ? Math.max(0, 110 - warmthAverage * 24) : heat <= 45 ? Math.min(100, warmthAverage * 22) : 85
-      : null,
+    weather: warmthAverage != null && coldAtLeast(context.constraintMatrix.coldSeverity, "cold")
+      ? Math.min(100, warmthAverage * 22)
+      : Number.isFinite(heat) && warmthAverage != null
+        ? heat >= 82 ? Math.max(0, 110 - warmthAverage * 24) : heat <= 45 ? Math.min(100, warmthAverage * 22) : 85
+        : null,
     comfort: context.walking.value ? (shoe?.walkability != null ? shoe.walkability * 20 : 55) : null,
     cohesion: rejectionReasons.some((reason) => ["formality-conflict", "competing-statements", "competing-statement-elements", "double-blue-denim"].includes(reason)) ? 0 : 88,
     completeness: rejectionReasons.some((reason) => reason.startsWith("missing") || reason === "invalid-foundation-structure") ? 0 : 100,
@@ -378,8 +387,16 @@ function explanation(
   const list = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(", ")}, and ${labels.at(-1)}`;
   const reasons: string[] = [];
   const heat = effectiveHeat(context);
-  if (Number.isFinite(heat)) reasons.push(heat >= 82 ? "keeps the silhouette light for the heat" : heat <= 45 ? "provides considered warmth" : "suits the forecast");
-  if (context.walking.value === "high") reasons.push("supports a walking-heavy day");
+  const cold = context.constraintMatrix.coldSeverity ?? "none";
+  const layer = items.map(traits).find((value) => value.role === "layer");
+  if (cold !== "none") {
+    const assumed = context.constraintMatrix.coldSource === "season-assumption";
+    reasons.push(`${layer ? "layers up" : "keeps you covered"} for ${assumed ? "what is likely a cold winter day (no forecast was available, so I assumed one)" : cold === "cool" ? "a cool day" : "the cold"}`);
+  } else if (Number.isFinite(heat)) {
+    reasons.push(heat >= 82 ? "keeps the silhouette light for the heat" : heat <= 45 ? "provides considered warmth" : "suits the forecast");
+  }
+  if (context.constraintMatrix.travelDay) reasons.push("stays comfortable through terminals, security and a long seat");
+  else if (context.walking.value === "high") reasons.push("supports a walking-heavy day");
   if (context.bagAllowed.value === false) {
     reasons.push("leaves out a bag because the venue or your instructions do not permit one");
   }
@@ -413,6 +430,10 @@ export function generateGovernedRecommendations(input: {
   optionCount?: number;
   eventPolicyEnabled?: boolean;
   requiredItemIds?: string[];
+  /** How many valid, varied outfits to return for Stylist Review (default 0). */
+  candidatePoolSize?: number;
+  /** Pieces present in every candidate (a swap keeps them); exempt from the pool's variety limit. */
+  candidatePoolFixedItemIds?: string[];
 }): GovernedRecommendationResult {
   // Resolve and interpret once per request. The resulting immutable brief is
   // carried through eligibility, whole-outfit cohesion, editorial review, and
@@ -469,18 +490,49 @@ export function generateGovernedRecommendations(input: {
   // excellent direction farther into a broad wardrobe. Hard validation still
   // decides eligibility; these bounds only keep the interactive request finite.
   const MAX_ONE_PIECES = 24;
-  const MAX_TOPS = 12;
-  const MAX_BOTTOMS = 12;
+  // A Stylist Review needs a wider, genuinely varied pool to choose from.
+  const widePool = (input.candidatePoolSize ?? 0) > 0;
+  const MAX_TOPS = widePool ? 18 : 12;
+  const MAX_BOTTOMS = widePool ? 18 : 12;
   const MAX_SHOES = 32;
   const MAX_COMPATIBLE_SHOES_PER_FOUNDATION = 8;
   // Role pools are immutable within a request. Resolve and sort them once;
   // rebuilding them inside the candidate loops made broad wardrobes slow
   // enough to exceed the client response budget.
   const onePieceCandidates = byRole("one-piece");
-  const topCandidates = byRole("top");
-  const bottomCandidates = byRole("bottom");
-  const shoeCandidates = byRole("shoes").slice(0, MAX_SHOES);
+  // On a cold day warm pieces must reach the bounded search first; ordered by
+  // formality alone, short sleeves, cropped hems and unrated boots crowded
+  // out sweaters and boots. The sort is stable, so ties keep posture order.
+  const coldShoeOrder = coldAtLeast(input.context.constraintMatrix.coldSeverity, "cold");
+  const warmFirst = (items: EngineWardrobeItem[]) => coldShoeOrder
+    ? [...items].sort((left, right) => (traits(right).warmth ?? 2) - (traits(left).warmth ?? 2))
+    : items;
+  const topCandidates = warmFirst(byRole("top"));
+  const bottomCandidates = warmFirst(byRole("bottom"));
+  const shoeCandidates = (coldShoeOrder
+    ? [...byRole("shoes")].sort((left, right) => (traits(right).warmth ?? 2) - (traits(left).warmth ?? 2))
+    : byRole("shoes")).slice(0, MAX_SHOES);
   const bagCandidates = byRole("bag");
+  // A coat or jacket finishes any cool, cold or freezing day when one is
+  // eligible. Previously the outer layer was never composed at all.
+  const coldSeverity = input.context.constraintMatrix.coldSeverity ?? "none";
+  // The coat is part of the look, not a weather patch. It must sit inside the
+  // day's formality range, and a quiet neutral coat is preferred over a
+  // statement or dressy one. On a cold day a blazer is not a coat.
+  const ceiling = input.context.dressingPosture.formalityCeiling;
+  const NEUTRAL_LAYER = /\b(black|navy|camel|tan|grey|gray|charcoal|ivory|cream|brown|beige|olive|khaki|chocolate)\b/;
+  const layerRank = (item: EngineWardrobeItem) => {
+    const value = traits(item);
+    const neutral = NEUTRAL_LAYER.test(`${item.color ?? ""} ${value.text}`.toLowerCase());
+    return (value.pattern === "statement" ? 2 : 0) + (neutral ? 0 : 1);
+  };
+  const allLayers = coldAtLeast(coldSeverity, "cool")
+    ? byRole("layer").filter((item) => (traits(item).formality ?? 0) <= ceiling)
+    : [];
+  const warmLayers = allLayers.filter((item) => (traits(item).warmth ?? 0) >= 4);
+  const pool = coldAtLeast(coldSeverity, "cold") && warmLayers.length ? warmLayers : allLayers;
+  const bestRank = pool.length ? Math.min(...pool.map(layerRank)) : 0;
+  const layerCandidates = pool.filter((item) => layerRank(item) === bestRank);
   const fragranceCandidates = byRole("fragrance");
   const requiredItems = (input.requiredItemIds ?? []).flatMap((itemId) => {
     const item = input.wardrobe.find((candidate) => candidate.id === itemId);
@@ -522,6 +574,9 @@ export function generateGovernedRecommendations(input: {
       input.context,
       pairs,
     ).slice(0, MAX_COMPATIBLE_SHOES_PER_FOUNDATION);
+    const layers = layerCandidates.length
+      ? compatibleSupports(layerCandidates, foundationItems, input.context, pairs).slice(0, 3)
+      : [];
     if (!shoes.length) {
       // Preserve observable evidence for candidates rejected before a complete
       // outfit can be assembled. Previously this early exit made production
@@ -533,8 +588,9 @@ export function generateGovernedRecommendations(input: {
     // A complete foundation is evaluated against every eligible shoe. The
     // previous greedy single-shoe choice caused repeated footwear and hid
     // otherwise viable alternatives.
-    for (const shoe of shoes) {
-      const base = [...foundationItems, shoe];
+    for (const [shoeIndex, shoe] of shoes.entries()) {
+      const outerLayer = layers.length ? layers[shoeIndex % layers.length] : null;
+      const base = outerLayer ? [...foundationItems, shoe, outerLayer] : [...foundationItems, shoe];
       const bagChoices: Array<EngineWardrobeItem | null> = input.context.bagAllowed.value === false
         ? [null]
         : bagCandidates.length
@@ -563,7 +619,7 @@ export function generateGovernedRecommendations(input: {
         foundation,
         shoes: shoe,
         bag,
-        outerLayer: null,
+        outerLayer,
         jewelry: requiredAccessories,
         fragrance,
       };
@@ -615,6 +671,33 @@ export function generateGovernedRecommendations(input: {
       Number(usesRecentlyRecommendedMain(right.composition));
     return rotationDifference || right.assessment.score - left.assessment.score;
   });
+  // A varied pool for whole-look review: each garment and shoe may appear only
+  // a few times, so the reviewer compares genuinely different directions.
+  const candidatePool: GovernedOutfit[] = [];
+  const poolSize = input.candidatePoolSize ?? 0;
+  if (poolSize > 0) {
+    const appearances = new Map<string, number>();
+    const seenLooks = new Set<string>();
+    const fixed = new Set(input.candidatePoolFixedItemIds ?? []);
+    for (const candidate of candidates) {
+      // The same garments and shoes with only a different bag is not a new look.
+      const { foundation, shoes } = candidate.composition;
+      const lookKey = [
+        ...(foundation.kind === "dress-or-jumpsuit" ? [foundation.onePiece.id] : [foundation.top.id, foundation.bottom.id]),
+        shoes.id,
+      ].join("+");
+      if (seenLooks.has(lookKey)) continue;
+      seenLooks.add(lookKey);
+      const pieces = candidate.itemIds.filter((itemId) => {
+        const item = eligible.find((entry) => entry.id === itemId);
+        return item && !fixed.has(itemId) && ["top", "bottom", "one-piece", "shoes"].includes(classifyWardrobeRole(item));
+      });
+      if (pieces.some((itemId) => (appearances.get(itemId) ?? 0) >= 2)) continue;
+      candidatePool.push(candidate);
+      pieces.forEach((itemId) => appearances.set(itemId, (appearances.get(itemId) ?? 0) + 1));
+      if (candidatePool.length >= poolSize) break;
+    }
+  }
   const options: GovernedOutfit[] = [];
   const usedMain = new Set<string>();
   const usedShoes = new Set<string>();
@@ -667,6 +750,7 @@ export function generateGovernedRecommendations(input: {
     : "low";
   return {
     options,
+    candidatePool,
     confidence,
     context: input.context,
     rejectedCandidateCount,

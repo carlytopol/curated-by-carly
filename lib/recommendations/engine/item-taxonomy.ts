@@ -54,7 +54,7 @@ function metadataText(item: EngineWardrobeItem) {
     .join(" ").toLowerCase();
 }
 
-export function authoritativeItemText(item: EngineWardrobeItem) {
+function compute_authoritativeItemText(item: EngineWardrobeItem) {
   const evidenceValues = item.garmentEvidence
     ? Object.values(item.garmentEvidence.fields)
       .filter((entry) => entry?.state === "known" && entry.numericConfidence >= 0.7)
@@ -67,7 +67,7 @@ export function authoritativeItemText(item: EngineWardrobeItem) {
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
-export function classifyWardrobeRole(item: EngineWardrobeItem): NormalizedWardrobeRole {
+function compute_classifyWardrobeRole(item: EngineWardrobeItem): NormalizedWardrobeRole {
   const evidenceRole = item.garmentEvidence?.fields.role;
   if (
     evidenceRole?.state === "known" &&
@@ -106,8 +106,10 @@ function structuredPockets(item: EngineWardrobeItem, value: string) {
   return /\b(pockets?|patch-pocket|cargo|utility)\b/.test(value) ? true : null;
 }
 
-export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits {
-  const value = authoritativeItemText(item);
+function compute_classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits {
+  // "Lace-up" is a closure, not lace fabric: it must not read as an occasion
+  // material or a statement pattern on combat boots and sneakers.
+  const value = authoritativeItemText(item).replace(/\blace[- ]?up\b/g, "lace_up");
   const role = classifyWardrobeRole(item);
   const occasionLaceFoundation = ["bottom", "one-piece"].includes(role) &&
     /\b(lace.?trim|lace[- ]panel|asymmetrical[^.]{0,32}lace|lace[^.]{0,32}asymmetrical)\b/.test(value);
@@ -125,18 +127,20 @@ export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits
   ) formality = evidenceFormality.value;
   else if (/\b(black.?tie|gala|formal|gowns?|tuxedo)\b/.test(value)) formality = 5;
   else if (occasionLaceFoundation || /\b(cocktail|evening|satin|silk|charmeuse|sequined?|beaded|embellished|organza|tulle)\b/.test(value)) formality = 4;
+  else if (role === "layer" && /\b(fur(?:[- ]trim(?:med)?|[- ]collar(?:ed)?)?|faux fur|velvet|cape|brocade|dressy|opera)\b/.test(value)) formality = 4;
   else if (/\b(blazers?|tailored|dress shirts?|loafers?|pumps?)\b/.test(value)) formality = 3;
   else if (/\b(casual|denim|chambray|jeans?|tees?|tanks?|sneakers?|shorts|utility)\b/.test(value)) formality = 2;
   else if (/\b(active|athletic|sweatshirts?|hoodies?|gym|swim|cover.?ups?|kaftans?)\b/.test(value)) formality = 1;
 
   let warmth: number | null = null;
-  if (/\b(wool|cashmere|fleece|cable.?knit|puffer|heavy|thermal)\b/.test(value)) warmth = 5;
+  if (/\b(wool|cashmere|fleece|cable.?knit|puffer|(?<!button[- ])down(?![- ]front)|padded|parka|shearling|heavy|thermal)\b/.test(value)) warmth = 5;
+  else if (role === "layer" && /\b(quilted|insulated|lined|peacoat|overcoat)\b/.test(value)) warmth = 4;
   else if (/\b(sweaters?|sweatshirts?|hoodies?|pullovers?|knit|coats?|boots?)\b/.test(value)) warmth = 4;
   else if (/\b(jackets?|blazers?|long.?sleeves?|denim)\b/.test(value)) warmth = 3;
   else if (/\b(short.?sleeves?|cotton|linen|chambray)\b/.test(value)) warmth = 2;
   else if (/\b(tanks?|sleeveless|shorts|sandals?|slides?|swim)\b/.test(value)) warmth = 1;
 
-  const statement = /\b(sequins?|beaded|embellished|embroidered|embroidery|multicolou?r|multi-color|metallic|glitter|brocade|jacquard|baroque|graphic|animal|floral|bold print|printed|patterned|lace|two-tone|color-?block(?:ed)?|colour-?block(?:ed)?|contrast(?:ing)?)\b|\bblack(?:\s+and\s+|-and-)?white\b/.test(value);
+  const statement = /\b(sequins?|beaded|embellished|embroidered|embroidery|multicolou?r|multi-color|metallic|glitter|brocade|jacquard|baroque|graphic|animal|floral|bold print|printed|patterned|mixed.?pattern|multi.?pattern|plaid|tartan|houndstooth|snake.?skin|leopard|zebra|lace|two-tone|color-?block(?:ed)?|colour-?block(?:ed)?|contrast(?:ing)?)\b|\bblack(?:\s+and\s+|-and-)?white\b/.test(value);
   const solid = /\bsolid\b/.test(value) || (!statement && Boolean(item.color));
   const blueDenim = /\b(blue|navy|indigo|chambray|wash)\b/.test(value) && /\b(denim|chambray|jeans?)\b/.test(value);
   const pump = /\b(pumps?|court shoes?|high heels?)\b/.test(value);
@@ -153,12 +157,17 @@ export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits
   const formalFootwear = pump || stiletto || /\b(delicate pumps?|formal heels?|evening shoes?|dress shoes?|metallic strappy|t-strap pumps?)\b/.test(value);
   let walkability: number | null = null;
   if (/\b(sneakers?|trainers?|walking|flats?|loafers?|supportive)\b/.test(value)) walkability = 5;
+  // Flat boots (combat, lace-up, shearling, ankle) are made for walking; a
+  // heeled boot is judged by its heel below.
+  else if (boots && !heel) walkability = 4;
   else if (/\b(sandals?|slides?|low heels?)\b/.test(value)) walkability = 3;
   else if (stiletto || pump || /\b(platforms?|wedges?|delicate|dress shoes?)\b/.test(value)) walkability = 1;
   let polish: number | null = null;
   if (formalFootwear) polish = 5;
   else if (/\b(leather sneakers?|loafers?|ballet flats?|leather sandals?|polished|tailored)\b/.test(value)) polish = 4;
   else if (/\b(sneakers?|flat sandals?|supportive sandals?)\b/.test(value)) polish = 3;
+  else if (boots && /\b(leather|suede|shearling)\b/.test(value)) polish = 4;
+  else if (boots) polish = 3;
   else if (/\b(logo slides?|rubber slides?|athletic slides?|pool slides?|flip.?flops?)\b/.test(value)) polish = 1;
   else if (/\bslides?\b/.test(value)) polish = 2;
 
@@ -189,4 +198,36 @@ export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits
     casualSlides, leisureCasual,
     formalEveningwear, formalBlouse,
   };
+}
+
+// Classification is pure for a given item object and runs thousands of times
+// per request; remember each result for the life of the item object.
+const authoritativeItemTextCache = new WeakMap<EngineWardrobeItem, string>();
+export function authoritativeItemText(item: EngineWardrobeItem): string {
+  let cached = authoritativeItemTextCache.get(item);
+  if (cached === undefined) {
+    cached = compute_authoritativeItemText(item);
+    authoritativeItemTextCache.set(item, cached);
+  }
+  return cached;
+}
+
+const classifyWardrobeRoleCache = new WeakMap<EngineWardrobeItem, NormalizedWardrobeRole>();
+export function classifyWardrobeRole(item: EngineWardrobeItem): NormalizedWardrobeRole {
+  let cached = classifyWardrobeRoleCache.get(item);
+  if (cached === undefined) {
+    cached = compute_classifyWardrobeRole(item);
+    classifyWardrobeRoleCache.set(item, cached);
+  }
+  return cached;
+}
+
+const classifyWardrobeTraitsCache = new WeakMap<EngineWardrobeItem, WardrobeTraits>();
+export function classifyWardrobeTraits(item: EngineWardrobeItem): WardrobeTraits {
+  let cached = classifyWardrobeTraitsCache.get(item);
+  if (cached === undefined) {
+    cached = compute_classifyWardrobeTraits(item);
+    classifyWardrobeTraitsCache.set(item, cached);
+  }
+  return cached;
 }

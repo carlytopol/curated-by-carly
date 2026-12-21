@@ -1,6 +1,7 @@
 import type { DailyAgendaItem } from "@/types/daily-agenda";
 import type { ContextConstraint, ContextEvidence, EvidenceValue, VenueRule, WeatherEvidence } from "./types";
 import { buildDressingPosture } from "./dressing-posture";
+import { resolveColdSeverity, TRAVEL_DAY, withoutPlaceNames } from "./climate";
 
 type WeatherPayload = {
   current?: Record<string, number | undefined>;
@@ -69,9 +70,12 @@ export function buildContextEvidence(input: {
   weather?: WeatherPayload | null;
   venueRules?: VenueRule[];
   timeZone?: string | null;
+  /** YYYY-MM-DD. Lets the calendar inform the day when no forecast exists. */
+  eventDate?: string | null;
 }): ContextEvidence {
   const { agendaItem } = input;
-  const combined = [agendaItem.title, agendaItem.location, input.notes, input.intention].filter(Boolean).join(" ");
+  // Place names are not activities: "Daytona Beach" must not read as a beach day.
+  const combined = withoutPlaceNames([agendaItem.title, agendaItem.location, input.notes, input.intention].filter(Boolean).join(" "));
   const venueRules = input.venueRules ?? [];
   const explicitOutdoor = contains(combined, /\b(outdoor|outside|stadium|ballpark|park|garden|patio|terrace|beach|pool|cemeter(?:y|ies)|picnic|lawn|grounds|field|farm|vineyard|orchard|trail|amphitheat(?:er|re)|rooftop|courtyard)\b/);
   const explicitIndoor = contains(combined, /\b(indoor|inside|ballroom|museum|office|theatre|theater|classrooms?|auditorium|gymnasium|cafeteria|library|banquet)\b/);
@@ -99,7 +103,8 @@ export function buildContextEvidence(input: {
     : bagAllowed.value === false
       ? evidence(true, bagAllowed.provenance, "medium", bagAllowed.source)
       : evidence<boolean>(null, "unknown", "low", "not supplied");
-  const walking = contains(combined, /\b(long walk|walking heavy|walking-heavy|all day walking|lots of walking|stadium|airport|sightseeing)\b/)
+  const travelDay = contains(combined, TRAVEL_DAY);
+  const walking = travelDay || contains(combined, /\b(long walk|walking heavy|walking-heavy|all day walking|lots of walking|stadium|airport|sightseeing)\b/)
     ? evidence("high" as const, "inferred", "medium", "event and venue language")
     : contains(combined, /\b(walk(?:s|ing)?|standing|concert|festival|commute|shopping|out and about)\b/)
       ? evidence("moderate" as const, "inferred", "medium", "event language")
@@ -153,6 +158,16 @@ export function buildContextEvidence(input: {
   const heatSeverity = measuredHeat >= 90 || statedExtremeHeat
     ? "extreme"
     : measuredHeat >= 82 ? "hot" : measuredHeat >= 75 ? "warm" : "none";
+  const feltReading = [weather.feelsLike.value, weather.temperature.value]
+    .filter((value): value is number => typeof value === "number");
+  const cold = resolveColdSeverity({
+    feltReading: feltReading.length ? Math.min(...feltReading) : null,
+    high: weather.high.value,
+    text: combined,
+    eventDate: input.eventDate ?? agendaItem.startTime?.slice(0, 10) ?? null,
+  });
+  // Heat wins over a stated "cool" only when it is measured; never both.
+  const coldSeverity = heatSeverity !== "none" && cold.source !== "weather" ? "none" : cold.severity;
   const stadium = contains(combined, /\b(stadium|ballpark|truist park|arena concert)\b/);
   const explicitlyRequiresHeels = contains(
     combined,
@@ -189,6 +204,22 @@ export function buildContextEvidence(input: {
     hard.push(constraint("no-heat-inappropriate-long-sleeves", "No heat-inappropriate long sleeves or heavy layers.", weather.temperature.provenance, weather.temperature.source));
     strongSoft.push(constraint("avoid-jeans-extreme-heat", "Avoid full-length jeans in 90°F+ conditions.", weather.temperature.provenance, weather.temperature.source));
     strongSoft.push(constraint("prefer-breathable-lightweight", "Prefer breathable tops and lightweight shorts, skirts, or dresses.", weather.temperature.provenance, weather.temperature.source));
+  }
+  if (coldSeverity !== "none") {
+    const source = cold.source === "weather" ? weather.temperature.source : cold.source === "stated" ? "event notes" : "event date";
+    const provenance = cold.source === "weather" ? "verified" as const : cold.source === "stated" ? "user" as const : "inferred" as const;
+    hard.push(constraint("cold-no-warm-season-only", "No pieces the customer tagged only for spring or summer.", provenance, source));
+    hard.push(constraint("cold-no-bare-legs", "No shorts or bare, warm-weather construction.", provenance, source));
+    if (coldSeverity !== "cool") {
+      hard.push(constraint("cold-no-open-footwear", "No sandals, slides, mules or open-toe shoes.", provenance, source));
+      hard.push(constraint("cold-no-summer-construction", "No sleeveless, linen, eyelet or other summer construction.", provenance, source));
+      strongSoft.push(constraint("cold-outer-layer", "Finish the look with a coat or jacket.", provenance, source));
+    }
+  }
+  if (travelDay) {
+    hard.push(constraint("travel-walkable-footwear", "Flat or supportive footwear for terminals, security and luggage.", "inferred", "event language"));
+    hard.push(constraint("travel-no-occasionwear", "No evening, cocktail or delicate occasion pieces for a travel day.", "inferred", "event language"));
+    strongSoft.push(constraint("travel-comfortable-layers", "Comfortable, polished layers that sit well for hours.", "inferred", "event language"));
   }
   if ((weather.humidity.value ?? 0) >= 70) strongSoft.push(constraint("high-humidity-breathability", "Avoid fitted, heat-retaining fabrics in high humidity.", "verified", weather.humidity.source));
   if ((weather.precipitationChance.value ?? 0) >= 55) strongSoft.push(constraint("rain-practicality", "Choose rain-tolerant footwear and hems.", "verified", weather.precipitationChance.source));
@@ -229,7 +260,7 @@ export function buildContextEvidence(input: {
     bagAllowed,
     pocketsRequired,
     weather,
-    constraintMatrix: { heatSeverity, requestedPolish, hard, strongSoft, preferences },
+    constraintMatrix: { heatSeverity, coldSeverity, coldSource: coldSeverity === "none" ? null : cold.source, travelDay, requestedPolish, hard, strongSoft, preferences },
     venueRules,
     unknowns,
   };

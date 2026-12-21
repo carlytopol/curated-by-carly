@@ -1,5 +1,6 @@
 import type { ContextEvidence, EngineWardrobeItem } from "./types";
 import { classifyWardrobeTraits } from "./item-taxonomy";
+import { TRAVEL_DAY, withoutPlaceNames } from "./climate";
 
 export type DressingPosture = {
   version: "dressing-posture-v1-preview";
@@ -23,12 +24,13 @@ type PostureContext = Pick<
 >;
 
 function contextText(context: PostureContext) {
-  return [
+  // Place names are not activities: "Daytona Beach" must not read as a beach day.
+  return withoutPlaceNames([
     context.agendaItem.title,
     context.statedDressCode.value,
     context.userNotes.value,
     context.intention.value,
-  ].filter(Boolean).join(" ").toLowerCase();
+  ].filter(Boolean).join(" "));
 }
 
 // The minimum foundation formality an elevated polish request implies. Kept in
@@ -71,6 +73,7 @@ function resolvePostureShape(context: PostureContext): DressingPosture {
   const professional = /\b(board|client|business|office|presentation|conference)\b/.test(text) &&
     /\b(meeting|dinner|event|day|presentation|conference)\b/.test(text);
   const active = /\b(workout|gym|fitness|tennis|exercise|pool|beach)\b/.test(text);
+  const travel = TRAVEL_DAY.test(text);
   const everyday = /\b(shopping|lunch|brunch|errands?|appointment|out and about|cafe|coffee|casual|concert|stadium|festival|volunteer(?:ing)?|school|classroom|campus|open house|community service|picnic|block party|farmers market|touring (?:prospective|potential) parents?)\b/.test(text);
 
   if (explicitlyFormal) {
@@ -106,6 +109,18 @@ function resolvePostureShape(context: PostureContext): DressingPosture {
       version: "dressing-posture-v1-preview", archetype: "active",
       formalityFloor: 1, formalityTarget: 1, formalityCeiling: 2,
       requestedPolish: "casual", missingContextLowersConfidenceOnly: true,
+    };
+  }
+  if (travel) {
+    // Relaxed but considered: the airport is public, the seat is long, and the
+    // destination may follow. Occasionwear is excluded by Event Policy.
+    return {
+      version: "dressing-posture-v1-preview", archetype: "everyday-casual-social",
+      formalityFloor: 1, formalityTarget: 2, formalityCeiling: 3,
+      // Only a stated wish is a "request"; the explanation must not claim the
+      // customer asked for a polish level she never mentioned.
+      requestedPolish: /\b(polished|elevated|chic|put together)\b/.test(text) ? "polished-casual" : "neutral",
+      missingContextLowersConfidenceOnly: true,
     };
   }
   if (rejectsFormal) {
